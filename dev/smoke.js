@@ -3813,7 +3813,7 @@ async function core(check) {
   await wait(350);
   check('search finds open + completed', has(undefined, 'Order fittings for Jodi') && has(undefined, 'Send Jodi the plumbing plans'), text());
 
-  await go('#done/week/all');
+  await go('#done/30d/all'); // the mock completed it yesterday, which on a Monday is last week, so "This week" failed every Monday
   await wait(200);
   check('done view shows completions', has(undefined, 'Send Jodi the plumbing plans'), text());
 
