@@ -233,6 +233,7 @@ const tool = async (name, args) => { const r = await call('tools/call', { name, 
 // A day n days from now in the user's zone, and an instant read in that zone ('YYYY-MM-DDTHH:MM'): dates in
 // the tests are relative, so the suite doesn't stop passing as the calendar moves on.
 const plusDays = (n) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(Date.now() + n * 86400000)).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}`; };
+const dayAfter = (ymd, n = 1) => { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); }; // a calendar day n days on (or back), no clock involved
 const chicago = (iso) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(iso)).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`; };
 const localToday = () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}`; };
 const assert = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok -', m); };
@@ -1733,10 +1734,14 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   const restored = await tool('events', { action: 'restore', id: gate.id });
   assert(!restored.archived && !db.events.find((e) => e.id === gate.id).archived_at, 'restore brings it back');
   // The feed carries them: all-day as dates (end exclusive), timed as instants, with the location.
+  // The feed keeps the last 30 days and the year ahead, so what it is checked with is a week from today, never a fixed date
+  // (the October airshows above left the feed on Nov 24, 2026, and this file went red).
+  const feedDay = plusDays(7);
+  await tool('events', { action: 'add', title: 'Fly-in weekend', start: feedDay, end: dayAfter(feedDay), location: 'Llano', project: 'Adventure USA' });
   const FEED = 'tt_' + 'g'.repeat(32);
   db.api_tokens.push({ id: 'feed2', user_id: UID, token_hash: createHash('sha256').update(FEED).digest('hex'), scope: 'feed' });
   const ics = await (await worker.fetch(new Request(`https://mcp.todotooling.com/feed/${FEED}.ics`), env, ctx)).text();
-  assert(ics.includes('SUMMARY:Amigo Airsho') && ics.includes('DTSTART;VALUE=DATE:20261024') && ics.includes('DTEND;VALUE=DATE:20261026') && ics.includes('LOCATION:El Paso'), 'feed: all-day events as dates, end exclusive, with the location');
+  assert(ics.includes('SUMMARY:Fly-in weekend') && ics.includes(`DTSTART;VALUE=DATE:${feedDay.replace(/-/g, '')}`) && ics.includes(`DTEND;VALUE=DATE:${dayAfter(feedDay, 2).replace(/-/g, '')}`) && ics.includes('LOCATION:Llano'), 'feed: all-day events as dates, end exclusive, with the location');
   assert(ics.includes('SUMMARY:Gates open') && new RegExp(`UID:${gate.id}@todotooling.com`).test(ics) && !ics.includes('SUMMARY:Company holiday\r\nDTSTART:'), 'feed: timed events as instants');
   assert(ics.includes('Project: Adventure USA'), 'feed: the project in the description');
   // The card an event comes from.
@@ -1755,17 +1760,18 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   const fc2 = await tool('forecast', { days: 1 });
   assert((fc2.days[localToday()].events || []).some((e) => e.id === todayCard.id && e.card === 'Add Texas airshows to my calendar'), 'forecast shows the card behind an event');
   // Where it is: the location is geocoded once; list with a position gives miles.
-  const located = await tool('events', { action: 'add', title: 'Amigo Airsho', start: '2026-10-24', end: '2026-10-25', location: 'Biggs Army Airfield, El Paso' });
+  // Both are read back from the feed below, so they sit a week from today too.
+  const located = await tool('events', { action: 'add', title: 'Amigo Airsho', start: feedDay, end: dayAfter(feedDay), location: 'Biggs Army Airfield, El Paso' });
   const lrow = db.events.find((e) => e.id === located.id);
   assert(located.coordinates && Math.abs(lrow.lat - 29.7351) < 1e-4 && Math.abs(lrow.lng + 95.4710) < 1e-4, 'add: the location is geocoded into coordinates');
-  const nowhere = await tool('events', { action: 'add', title: 'Somewhere vague', start: '2026-10-24', location: 'nowhere in particular' });
+  const nowhere = await tool('events', { action: 'add', title: 'Somewhere vague', start: feedDay, location: 'nowhere in particular' });
   assert(!nowhere.coordinates && db.events.find((e) => e.id === nowhere.id).lat === null, 'an unknown location leaves no coordinates');
   Object.assign(lrow, { drive_minutes: 35, drive_from: '29.76,-95.37' });
   const same = await tool('events', { action: 'update', id: located.id, title: 'Amigo Airsho 2026' });
   assert(lrow.drive_minutes === 35 && lrow.lat !== null, 'an edit that keeps the location keeps its coordinates and drive time');
   await tool('events', { action: 'update', id: located.id, location: 'Ellington Airport, Houston' });
   assert(lrow.drive_minutes === null && lrow.drive_from === null && lrow.lat !== null, 'a new location is geocoded again and the drive time is reset');
-  const near = (await tool('events', { action: 'list', from: '2026-10-20', to: '2026-10-26', from_lat: 29.7610, from_lng: -95.3705 })).events.find((e) => e.id === located.id);
+  const near = (await tool('events', { action: 'list', from: dayAfter(feedDay, -4), to: dayAfter(feedDay, 2), from_lat: 29.7610, from_lng: -95.3705 })).events.find((e) => e.id === located.id);
   assert(near.miles > 5 && near.miles < 7, `list with a position: miles (${near.miles})`);
   const ics2 = await (await worker.fetch(new Request(`https://mcp.todotooling.com/feed/${FEED}.ics`), env, ctx)).text();
   assert(ics2.includes('GEO:29.7351;-95.471') && /X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-APPLE-RADIUS=200;X-TITLE="Ellington Airport, Houston":geo:29\.7351,-95\.471/.test(ics2.replace(/\r\n /g, '')), 'feed: coordinates as GEO and Apple\'s structured location (map, Directions, time to leave)');
