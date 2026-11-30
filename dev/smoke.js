@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, pageSearch, lastAdded, projectNamesakes, askClaude, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, pageSearch, projectsSearch, lastAdded, projectNamesakes, askClaude, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -3692,6 +3692,60 @@ async function pageSearch(check) {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   app.pageSearch = null; await go('#inbox');
   void t13;
+}
+
+// Projects: the cursor is in the box when you click your way there (never by a key), a folder's name finds
+// its projects, and a folder has a page of its own with the folders inside it (v170).
+async function projectsSearch(check) {
+  const t = T();
+  const now = new Date().toISOString();
+  t.folders.push(
+    { id: 'fTrips', user_id: 'u1', name: 'Personal › Trips', sort: 5, archived_at: null, created_at: now },
+    { id: 'fShelf', user_id: 'u1', name: 'Empty shelf', sort: 6, archived_at: null, created_at: now },
+  );
+  t.projects.push({ ...t.projects[0], id: 'pBend', name: 'Big Bend weekend', folder_id: 'fTrips', status: 'active', flagged: false, sort: 9 });
+  const { loadAll } = await import('/js/data.js'); await loadAll();
+  const { app } = await import('/js/state.js');
+  const { __pressedNow } = await import('/js/page-search.js');
+  const input = () => $('#view .view-head .ps-input');
+  const type = async (v) => { const i = input(); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); await wait(60); };
+  const pk = (k) => input().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  const rows = () => $$('#view a.group-row:not(.ps-hide)').filter((r) => r.offsetParent).map((r) => r.querySelector('.group-main > span').textContent.trim());
+  const titles = () => $$('#view .folder-title').filter((h) => h.offsetParent).map((h) => h.innerText.replace(/\s+/g, ' ').trim());
+  const blur = () => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); };
+  __pressedNow(false); app.pageSearch = null; await go('#forecast'); await go('#projects');
+  check('Projects names its box, and a visit with no click leaves the cursor out', !!input() && /find a project or folder/i.test(input().placeholder) && document.activeElement !== input(), input() && input().placeholder);
+  await go('#inbox'); key('4'); await wait(120);
+  check('the 4 key goes to Projects and the keys stay shortcuts', location.hash === '#projects' && document.activeElement !== input());
+  await go('#inbox'); __pressedNow(); await go('#projects');
+  check('a click to Projects puts the cursor in the box', document.activeElement === input() && $('#view .ps').classList.contains('open'));
+  await type('personal');
+  check('a folder’s name finds its projects, the folder inside it too, and the other folders go', rows().length === 3 && ['End of Life Planning', 'Driveway Trailer', 'Big Bend weekend'].every((n) => rows().some((r) => r.includes(n))) && titles().length === 2 && has('.ps-line', 'this page · 3') && !$('#ps-results') && !$$('#view p.empty').some((p) => p.offsetParent), `${rows().join(' | ')} / ${titles().join(' | ')}`);
+  await type('personal driveway');
+  check('a folder word and a name word together find the one project', rows().length === 1 && rows()[0].includes('Driveway Trailer') && titles().length === 1, rows().join(' | '));
+  await type('click plumb');
+  check('a project’s name still finds it, under its own folder only', rows().length === 1 && rows()[0].includes('Click Plumbing') && titles().length === 1 && /priorities/i.test(titles()[0]), `${rows().join(' | ')} / ${titles().join(' | ')}`);
+  pk('Enter'); await wait(120);
+  check('Enter opens the first match', location.hash === '#project/p1');
+  check('a project’s top line has two links: Projects, and its folder', !!$('.crumbs a.back[href="#projects"]') && !!$('.crumbs a.back[href="#projects/f1"]') && has('.crumbs', 'priorities'), text('.crumbs'));
+  __pressedNow(); $('.crumbs a[href="#projects/f1"]').click(); await wait(150);
+  check('the folder in that line opens the folder’s page, and the keys stay shortcuts there', location.hash === '#projects/f1' && has('#view h1', 'priorities') && has('#view', 'click plumbing') && !has('#view', 'driveway trailer') && document.activeElement !== input() && /find a project here/i.test(input().placeholder), text('#view').slice(0, 200));
+  await go('#projects');
+  $('.folder-link[href="#projects/f2"]').click(); await wait(150);
+  check('a folder’s name on Projects opens its page: its projects, then the folder inside under its short name', location.hash === '#projects/f2' && has('#view h1', 'personal') && has('.view-sub', '3 active projects', '1 folder inside') && rows().length === 3 && titles().length === 1 && /^📁 trips/i.test(titles()[0]) && !/personal/i.test(titles()[0]) && has('.folder-title', '1 project') && !has('#view', 'click plumbing'), `${text('.view-sub')} / ${titles().join(' | ')}`);
+  await type('bend');
+  check('the folder’s page searches itself', rows().length === 1 && rows()[0].includes('Big Bend') && has('.ps-line', 'this page · 1'));
+  pk('Escape'); await wait(40);
+  $('.folder-link[href="#projects/fTrips"]').click(); await wait(150);
+  check('the folder inside has its own page, with the way back up', location.hash === '#projects/fTrips' && has('#view h1', 'trips') && !has('#view h1', 'personal') && !!$('.crumbs a[href="#projects"]') && !!$('.crumbs a[href="#projects/f2"]') && has('.crumbs', 'personal') && rows().length === 1, text('.crumbs'));
+  await go('#projects/fShelf');
+  check('an empty folder says so and offers a project', has('#view', 'no projects in this folder yet') && !!$('#view .view-head [data-add-project="fShelf"]') && !!$('#view .view-head [data-edit-folder="fShelf"]'));
+  await go('#projects/nope');
+  check('a folder that is not there says so', has('#view', 'folder not found') && !!$('a.back[href="#projects"]'));
+  await go('#inbox'); await type('trips');
+  check('the 📁 chip in search results opens the folder’s page', !!$('#ps-results .tally a.chip[href="#projects/fTrips"]'), text('#ps-results').slice(0, 160));
+  blur(); __pressedNow(false);
+  app.pageSearch = null; await go('#inbox');
 }
 
 async function searchEverything(check) {

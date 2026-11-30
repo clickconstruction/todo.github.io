@@ -59,7 +59,7 @@ export function searchResultsHtml(q) {
   let html = '';
   if (projects.length || folders.length || tags.length || people.length || places.length || checklists.length || areas.length || goals.length) {
     html += `<div class="tally">${[
-      ...folders.map((f) => `<a class="chip" href="#projects">📁 ${esc(f.name)}${f.archived_at ? ' (archived)' : ''}</a>`),
+      ...folders.map((f) => `<a class="chip" href="#projects/${f.id}">📁 ${esc(f.name)}${f.archived_at ? ' (archived)' : ''}</a>`),
       ...projects.map((p) => `<a class="chip" href="#project/${p.id}">🗂️ ${esc(p.name)}${p.status === 'active' ? '' : ' (' + p.status.replace('_', ' ') + ')'}</a>`),
       ...tags.map((tg) => `<a class="chip" href="#tag/${tg.id}">🏷️ ${esc(tagLabel(tg))}</a>`),
       ...people.map((p) => `<a class="chip" href="#person/${p.id}">👤 ${esc(p.name)}</a>`),
