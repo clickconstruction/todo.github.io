@@ -2,9 +2,8 @@
 import { tickDaily } from './dailies.js';
 import { sb, db, app, $, byId, isOpen, toggleCollapsed, toast, tagLabel, sortedTags } from './state.js';
 import { render } from './router.js';
-import { loadAll, flushOutbox, capture, setCompleted, createTag, updateProject, updateTask, moveTask, bulkUpdate, markReviewed, indentTask, outdentTask, ensureTag } from './data.js';
+import { loadAll, flushOutbox, capture, toggleCompleted, createTag, updateProject, updateTask, moveTask, bulkUpdate, markReviewed, indentTask, outdentTask, ensureTag } from './data.js';
 import { openBreakdown } from './editors/breakdown.js';
-import { descendants } from './tree.js';
 import { reviewQueue, remainingIds, reviewDueCount } from './views/review.js';
 import { startOfToday, fmtDate } from './dates.js';
 import { forecastData } from './views/forecast.js';
@@ -145,11 +144,7 @@ const CLICKS = [
   ['[data-check]', (el, e) => {
     e.stopPropagation();
     const t = byId(db.tasks, el.dataset.check);
-    if (!t) return;
-    // Completing a task with open steps completes those steps too (database rule), so confirm first.
-    const openKids = descendants(t).filter(isOpen).length;
-    if (!t.completed_at && openKids && !confirm(`Complete “${t.title}” and its ${openKids} open step${openKids === 1 ? '' : 's'}?`)) return;
-    setCompleted(t, !t.completed_at);
+    if (t) toggleCompleted(t); // the inspector's check goes the same way (js/inspector.js)
   }],
   ['[data-dly-tick]', (el, e) => { e.stopPropagation(); const t = byId(db.tasks, el.dataset.dlyTick); if (t) tickDaily(t); }],
   ['[data-dly-could] > summary', (el) => { setTimeout(() => { app.couldOpen = el.parentElement.open; }, 0); }], // the Could menu stays open across redraws while it is open
@@ -372,6 +367,7 @@ Object.assign(H, {
   outdent: (t) => outdentTask(t),
   delegate: (t) => openDelegate(t),
   tickle: (t) => openTickle(t),
+  complete: (t) => toggleCompleted(t),
 });
 // Pick up changes made on another device when the app comes back to the foreground.
 // The sidebar's Refresh sits outside #view, where [data-act] buttons are otherwise wired.

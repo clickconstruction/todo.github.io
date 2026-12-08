@@ -3,6 +3,7 @@
 import { db, app, $, byId } from './state.js';
 import { renderTaskInspector } from './editors/task.js';
 import { renderProjectInspector } from './editors/project.js';
+import { toggleCompleted } from './data.js';
 
 const WIDE = window.matchMedia('(min-width: 1100px)');
 // Tests can pin the mode (dev/smoke.js): __forceWide / __forceSheet.
@@ -71,5 +72,24 @@ export function moveSelection(dir) {
   select('task', next.dataset.task);
   next.scrollIntoView({ block: 'nearest' });
 }
+
+// The check beside the title. The panel sits outside #view, so the click handler for rows (CLICKS in
+// js/main.js) never hears it: it is pressed here and goes the same way, toggleCompleted. What was typed in
+// the panel is saved first, and the panel is drawn again by force, because the pressed button holds the
+// focus and an ordinary draw leaves a panel with the focus in it alone.
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('#inspector [data-check]');
+  if (!b || b.disabled) return;
+  b.disabled = true; // one press, one change
+  try {
+    const form = b.closest('form');
+    if (form && form.flushSave) await form.flushSave();
+    const t = byId(db.tasks, b.dataset.check);
+    if (t) await toggleCompleted(t);
+  } finally {
+    b.disabled = false;
+    renderInspector(true);
+  }
+});
 
 WIDE.addEventListener('change', () => renderInspector(true));

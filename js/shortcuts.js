@@ -55,7 +55,7 @@ export const SHORTCUTS = [
   { key: 'k', alt: 'ArrowUp', group: 'Lists', label: 'Select the previous item', run: () => H.move(-1) },
   { key: 'e', alt: 'Enter', group: 'Lists', label: 'Open the selected item', run: needTask((t) => H.open(t)) },
   { key: 'Escape', group: 'Lists', label: 'Clear the selection / close', run: () => H.clear() },
-  { key: 'x', group: 'Selected item', label: 'Complete (or reopen)', run: needTask((t) => clickIn(`#view [data-check="${t.id}"]`)) },
+  { key: 'x', group: 'Selected item', label: 'Complete (or reopen)', run: needTask((t) => { if (!clickIn(`#view [data-check="${t.id}"]`) && !clickIn(`#inspector [data-check="${t.id}"]`)) H.complete(t); }) }, // a page may show the card without a check of its own (a Daily suggestion, a Six row)
   { key: 'f', group: 'Selected item', label: 'Flag or unflag', run: needTask((t) => { if (!clickIn(`#view [data-flag="${t.id}"]`)) patch(t, { flagged: !t.flagged }, t.flagged ? 'Unflagged' : 'Flagged'); }) },
   { key: 'p', group: 'Selected item', label: 'Plan for today', run: needTask((t) => patch(t, { planned_at: atDefaultTime(startOfToday(), 'planned_at').toISOString() }, 'Planned for today')) },
   { key: 'd', group: 'Selected item', label: 'Defer until tomorrow', run: needTask((t) => patch(t, { defer_at: atDefaultTime(addDays(startOfToday(), 1), 'defer_at').toISOString() }, 'Deferred until tomorrow')) },

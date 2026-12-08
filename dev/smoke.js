@@ -4908,6 +4908,68 @@ async function inspector(check) {
   seq.dispatchEvent(new Event('change', { bubbles: true }));
   await wait(700);
   check('project inspector autosaves type', proj('p1').kind === 'sequential', proj('p1').kind);
+
+  // The check beside the title (v172). The panel sits outside #view, where the rows' click handler listens,
+  // and for a long time nothing heard it. On a plain list first:
+  const until = async (fn) => { for (let i = 0; i < 40 && !fn(); i++) await wait(50); return !!fn(); };
+  const pcheck = (id) => $(`#inspector [data-check="${id}"]`);
+  await go('#inbox');
+  $('[data-task="t13"] .row-title').click();
+  await until(() => pcheck('t13'));
+  check('the panel has a check beside the title', pcheck('t13') && pcheck('t13').getAttribute('aria-label') === 'Complete');
+  f().elements.notes.value = 'typed a moment before the press';
+  f().elements.notes.dispatchEvent(new Event('change', { bubbles: true }));
+  pcheck('t13').click();
+  await until(() => task('t13').completed_at && pcheck('t13') && pcheck('t13').classList.contains('done'));
+  check('pressing it on the Inbox completes the card', !!task('t13').completed_at);
+  check('…the panel shows it done, and offers to reopen it', pcheck('t13').classList.contains('done') && pcheck('t13').getAttribute('aria-label') === 'Mark incomplete' && f().elements.status.value === 'completed', f().elements.status.value);
+  check('…the page behind shows it too: its row is checked off', !!$('#view [data-task="t13"].completed [data-check="t13"].done'), $('#view [data-task="t13"]') && $('#view [data-task="t13"]').className);
+  check('…what was typed in the panel was saved first', task('t13').notes === 'typed a moment before the press', task('t13').notes);
+  check('…with the same toast as a row’s check (Undo)', has('#toast', 'completed', 'undo'), text('#toast'));
+  pcheck('t13').click();
+  await until(() => !task('t13').completed_at && pcheck('t13') && !pcheck('t13').classList.contains('done'));
+  check('pressing it again reopens the card, on the page as well', !task('t13').completed_at && !!$('#view [data-task="t13"]:not(.completed)') && f().elements.status.value === 'open');
+
+  // On Your day a suggestion has no check of its own on the page: the panel's is the only one.
+  await go('#daily');
+  const sug = $('#view .dv-pick:not(.on)[data-task]');
+  const sid = sug && sug.dataset.task;
+  $('.dv-x', sug).click();
+  await until(() => pcheck(sid));
+  check('Your day: a suggestion opens in the panel, with no check for it on the page', !!pcheck(sid) && !$(`#view [data-check="${sid}"]`), sid);
+  pcheck(sid).click();
+  await until(() => task(sid).completed_at && pcheck(sid) && pcheck(sid).classList.contains('done'));
+  check('…pressing the panel’s check completes it', !!task(sid).completed_at && pcheck(sid).classList.contains('done'));
+  check('…and it leaves the suggestions', !$(`#view .dv-pick[data-task="${sid}"]`));
+  pcheck(sid).click();
+  await until(() => !task(sid).completed_at && $(`#view .dv-pick[data-task="${sid}"]`));
+  check('…pressing again reopens it, a suggestion once more', !task(sid).completed_at && !!$(`#view .dv-pick[data-task="${sid}"]`));
+  document.activeElement.blur();
+  key('x');
+  await until(() => task(sid).completed_at);
+  check('…and x completes the selected card there too', !!task(sid).completed_at);
+  const must = $('#view .dv-row[data-task]');
+  const mid = must && must.dataset.task;
+  $('.dv-x', must).click();
+  await until(() => pcheck(mid));
+  pcheck(mid).click();
+  await until(() => task(mid).completed_at && pcheck(mid) && pcheck(mid).classList.contains('done'));
+  check('Your day: a must-do completes from the panel and leaves the list', !!task(mid).completed_at && pcheck(mid).classList.contains('done') && !$(`#view .dv-row[data-task="${mid}"]`), mid);
+
+  // A card with open steps asks first, as a row's check does.
+  await go('#project/p2');
+  (await import('/js/inspector.js')).select('task', 't6');
+  await until(() => pcheck('t6'));
+  const asked = [];
+  window.confirm = (m) => { asked.push(m); return false; };
+  pcheck('t6').click();
+  await wait(250);
+  check('a card with open steps asks before completing them; Cancel leaves it open', asked.length === 1 && /open step/.test(asked[0]) && !task('t6').completed_at && pcheck('t6') && !pcheck('t6').disabled, asked.join(' | '));
+  window.confirm = () => true;
+  pcheck('t6').click();
+  await until(() => task('t6').completed_at);
+  check('…and OK completes it and its steps', !!task('t6').completed_at && db.tasks.filter((k) => k.parent_id === 't6').every((k) => k.completed_at));
+  (await import('/js/inspector.js')).clearSelection();
   window.__forceWide = false;
 }
 

@@ -149,6 +149,16 @@ export async function pullNewSince(since) {
 
 const fmtNext = (iso) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
+// A press on a card's check, wherever it is drawn (a row, the inspector panel, the x key): done, or open
+// again. Completing a task with open steps completes those steps too (database rule), so confirm first.
+// Answers false when the user backed out.
+export async function toggleCompleted(task) {
+  const openKids = descendants(task).filter(isOpen).length;
+  if (!task.completed_at && openKids && !confirm(`Complete “${task.title}” and its ${openKids} open step${openKids === 1 ? '' : 's'}?`)) return false;
+  await setCompleted(task, !task.completed_at);
+  return true;
+}
+
 export async function setCompleted(task, done) {
   const completed_at = done ? new Date().toISOString() : null;
   const repeating = done && task.repeat_rule;
