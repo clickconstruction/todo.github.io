@@ -125,6 +125,32 @@ async function projectNamesakes(check) {
   $('#toast button').click(); await until(() => t.projects.some((p) => p.name === 'Noir') && t.tasks.some((x) => x.title === 'Read the manual'));
   const noir = t.projects.find((p) => p.name === 'Noir');
   check('…tapped: the project is made and the card moves there, the #name gone from its title', !!noir && (t.tasks.find((x) => x.title === 'Read the manual') || {}).project_id === noir.id && !t.tasks.some((x) => x.title === 'Read the manual #Noir'));
+  // The toast is gone in six seconds; the offer stays on the card's row in the Inbox.
+  const offer = (title) => { const li = [...document.querySelectorAll('#view li.row')].find((r) => r.querySelector('.row-title').textContent.trim() === title); return li && li.querySelector('.row-offer'); };
+  box().value = 'Rewatch Rebecca #Gothic → a quiet night'; $('[data-capture]').requestSubmit();
+  await until(() => t.tasks.some((x) => x.title === 'Rewatch Rebecca #Gothic'));
+  $('#toast').hidden = true; await wait(80);
+  check('a missed toast: the row of the card still offers to make the project', !!offer('Rewatch Rebecca #Gothic') && /new project “gothic”/i.test(offer('Rewatch Rebecca #Gothic').textContent) && !t.projects.some((p) => p.name === 'Gothic'), text('#view'));
+  offer('Rewatch Rebecca #Gothic').click(); await until(() => t.tasks.some((x) => x.title === 'Rewatch Rebecca'));
+  const gothic = t.projects.find((p) => p.name === 'Gothic');
+  const reb = t.tasks.find((x) => x.title === 'Rewatch Rebecca') || {};
+  check('…pressed: the project is made, the card is in it with a clean title and keeps its gain', !!gothic && reb.project_id === gothic.id && reb.in_inbox === false && reb.gain === 'a quiet night' && t.projects.filter((p) => p.name === 'Gothic').length === 1, JSON.stringify(reb));
+  await go('#projects');
+  check('…and the project shows on the Projects page', !!$(`#view .group-row[href="#project/${gothic.id}"]`));
+  // A card that came in another way with the name of a live project in its title: the row files it there.
+  const loose = { ...t.tasks.find((x) => x.title === 'Rewatch Rebecca'), project_id: null, in_inbox: true, gain: '' };
+  t.tasks.push({ ...loose, id: 'pnLive', title: 'Watch Laura #Noir by the fire → rest' });
+  t.tasks.push({ ...loose, id: 'pnMail', title: 'Your order #A-1234 has shipped', source: 'email' });
+  await loadAll(); await go('#inbox');
+  const live = offer('Watch Laura #Noir by the fire → rest');
+  check('a #name a live project has: the row offers to file the card there, and an emailed card gets no offer', !!live && /file in noir/i.test(live.textContent) && !offer('Your order #A-1234 has shipped') && document.querySelectorAll('#view .row-offer').length === 1, text('#view'));
+  live.click(); await until(() => (t.tasks.find((x) => x.id === 'pnLive') || {}).project_id === noir.id);
+  const laura = t.tasks.find((x) => x.id === 'pnLive');
+  check('…pressed: the card moves to that project, only the #name leaves its title, and no second project is made', laura.project_id === noir.id && laura.in_inbox === false && laura.title === 'Watch Laura by the fire → rest' && t.projects.filter((p) => p.name === 'Noir').length === 1 && /moved to noir/i.test(text('#toast')), `${laura.title} · ${text('#toast')}`);
+  $('#toast button').click(); await until(() => t.tasks.find((x) => x.id === 'pnLive').in_inbox === true);
+  await wait(80);
+  const back = t.tasks.find((x) => x.id === 'pnLive');
+  check('Undo puts the card back in the Inbox as it was, with its offer', back.in_inbox === true && !back.project_id && back.title === 'Watch Laura #Noir by the fire → rest' && !!offer('Watch Laura #Noir by the fire → rest'), back.title);
 }
 
 // Last added: what came in lately, newest first by day, with how it came in and where it is now.

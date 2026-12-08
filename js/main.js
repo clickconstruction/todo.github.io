@@ -17,7 +17,7 @@ import { openAskClaude } from './ask-claude.js';
 import { onDoneFilterChange } from './views/done.js';
 import { setFilter } from './filter.js';
 import { setTagStatus, insertProject, projectNamed, setLinks } from './data.js';
-import { captureLine } from './capture-line.js';
+import { captureLine, fileByHash } from './capture-line.js';
 // A project picker can make the project typed into it ("+ New project").
 registerCreator('project', async (name) => { const p = await insertProject(name); return p ? { value: p.id, label: p.name } : null; },
   (name) => { const { completed } = projectNamed(name); return completed ? `↻ Reopen “${completed.name}” (completed${completed.completed_at ? ` ${fmtDate(completed.completed_at)}` : ''})` : null; });
@@ -187,6 +187,7 @@ const CLICKS = [
     if (status && (status === 'active' || status === 'on_hold' || confirm(`Mark “${p.name}” ${status}?`))) updateProject(p, { status });
   }],
   ['[data-toggle-group]', (el, e) => { e.stopPropagation(); toggleCollapsed(el.dataset.toggleGroup); render(); }],
+  ['[data-hash-file]', (el, e) => { e.stopPropagation(); if (el.disabled) return; el.disabled = true; const t = byId(db.tasks, el.dataset.hashFile); if (t) fileByHash(t); }], // the #name offer on an Inbox row
   ['[data-add-sub]', (el, e) => { e.stopPropagation(); const parent = byId(db.tasks, el.dataset.addSub); if (parent) openBreakdown(parent); }],
   ['[data-indent]', (el, e) => { e.stopPropagation(); const t = byId(db.tasks, el.dataset.indent); if (t) indentTask(t); }],
   ['[data-outdent]', (el, e) => { e.stopPropagation(); const t = byId(db.tasks, el.dataset.outdent); if (t) outdentTask(t); }],

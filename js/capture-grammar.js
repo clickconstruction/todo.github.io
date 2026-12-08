@@ -114,3 +114,26 @@ export function parseCapture(line, { projects = [], tags = [], today = new Date(
   out.title = text.replace(/\s+/g, ' ').replace(/[\s,;:–-]+$/, '').replace(/^[\s,;:–-]+/, '').trim();
   return out;
 }
+
+// Only the "#project" of a title that is already saved: { project, unknownProject, title }. Nothing else is
+// read, so the title's other words (an @word, a day, a "→") stay exactly as they are; `title` is the title
+// without the project's mark, or unchanged when the #name is one no project has.
+export function hashProject(title, projects = []) {
+  const text = String(title || '');
+  const out = { project: null, unknownProject: null, title: text };
+  if (!text.includes('#')) return out;
+  const hits = marked(text, '#', projects, (p) => [p.name]);
+  if (hits.length) {
+    const h = hits[0];
+    out.project = h.item;
+    out.title = `${text.slice(0, h.start)} ${text.slice(h.end)}`.replace(/\s+/g, ' ').replace(/[\s,;:–-]+$/, '').replace(/^[\s,;:–-]+/, '').trim();
+    return out;
+  }
+  const loneP = /(^|\s)#([^\s#@]+)/g;
+  let u;
+  while (!out.unknownProject && (u = loneP.exec(text))) {
+    const word = u[2].replace(/[.,;:!?)]+$/, '');
+    if (/[a-z]/i.test(word)) out.unknownProject = word;
+  }
+  return out;
+}

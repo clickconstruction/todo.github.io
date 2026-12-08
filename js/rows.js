@@ -85,7 +85,8 @@ export function taskRow(t, { showProject = true, markNext = null, reorder = fals
     prog = `<div class="step-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}" aria-label="${p.done} of ${p.total} steps done"><i style="width:${pct}%"></i></div>
       ${next ? `<div class="step-next"><span>Next:</span> ${esc(next.title)}</div>` : ''}`;
   }
-  if (lead) meta.unshift(lead); // a view's own first words (Last added: when and how it came in)
+  const first = typeof lead === 'function' ? lead(t) : lead; // a view's own first words (Last added: when and how it came in; the Inbox: a #name's offer)
+  if (first) meta.unshift(first);
   const checkCls = ['check', done && 'done', t.flagged && 'flagged', isOverdue(t) && 'overdue'].filter(Boolean).join(' ');
   const held = isOpen(t) && onHoldTagFor(t);
   if (held && !tags.some((g) => g.id === held.id)) meta.push(`<span class="chip hold" title="On hold via ${esc(tagLabel(held))}">⏸ ${esc(tagLabel(held))}</span>`);

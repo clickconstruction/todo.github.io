@@ -8,6 +8,17 @@ import { filterBar, applyFilter, closedFor, withClosed, filterNote, sortTasks } 
 import { isAvailable } from '../availability.js';
 import { activePlace } from '../places.js';
 import { alertsNudge } from './alerts.js';
+import { hashOffer } from '../capture-line.js';
+
+// A #name left in an Inbox card's title, as a button on its row: file the card in the project of that name,
+// or make that project (reopen it, when a completed one has the name) and file it there. js/main.js presses it.
+function hashChip(t) {
+  const o = hashOffer(t);
+  if (!o) return '';
+  const label = o.project ? `🗂️ File in ${esc(o.project.name)}` : o.completed ? `↻ Reopen “${esc(o.completed.name)}”` : `＋ New project “${esc(o.name)}”`;
+  const title = o.project ? 'Move this card to that project and take the #name out of its title' : o.completed ? 'Reopen the completed project of that name and file this card in it' : 'Make this project and file this card in it';
+  return `<button type="button" class="row-offer" data-hash-file="${t.id}" title="${title}">${label}</button>`;
+}
 
 export function viewInbox() {
   // Tickled items wait (hidden) until their day, then come back marked 📆.
@@ -19,7 +30,7 @@ export function viewInbox() {
   return `${alertsNudge()}<div class="view-head"><h1 class="inbox">Inbox</h1>${open ? '<a class="btn small primary" href="#clarify">Process Inbox</a>' : ''}</div>
     <p class="view-sub">${open} item${open === 1 ? '' : 's'} to clarify${waitingInTickler ? ` · <a href="#tickler">${waitingInTickler} in the tickler</a>` : ''} · <a href="#sweep">Mind sweep</a></p>
     <form class="capture" data-capture><input type="text" name="title" placeholder="Capture anything…" autocomplete="off" enterkeyhint="done"><button class="btn primary">Add</button></form>
-    ${treeList(flattenTree(withSteps)) || '<p class="empty">Inbox zero. Nice.</p>'}`;
+    ${treeList(flattenTree(withSteps), { lead: hashChip }) || '<p class="empty">Inbox zero. Nice.</p>'}`;
 }
 
 export function viewTags() {
