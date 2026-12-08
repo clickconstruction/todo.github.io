@@ -20,6 +20,9 @@ function hashChip(t) {
   return `<button type="button" class="row-offer" data-hash-file="${t.id}" title="${title}">${label}</button>`;
 }
 
+// An Inbox item's own way to hand it off: opens the Delegate dialog (the word folds away on a phone).
+const delegateButton = (t) => (t.in_inbox && isOpen(t) ? `<button type="button" class="btn small row-delegate" data-gtd="delegate" data-id="${t.id}" title="Delegate: hand this to someone and track it in Waiting For" aria-label="Delegate ${esc(t.title)}"><span aria-hidden="true">⏳</span><span class="row-delegate-word">Delegate</span></button>` : '');
+
 export function viewInbox() {
   // Tickled items wait (hidden) until their day, then come back marked 📆.
   const items = db.tasks.filter((t) => t.in_inbox && !t.parent_id && visible(t) && !isTickled(t)).sort(taskSort);
@@ -30,7 +33,7 @@ export function viewInbox() {
   return `${alertsNudge()}<div class="view-head"><h1 class="inbox">Inbox</h1>${open ? '<a class="btn small primary" href="#clarify">Process Inbox</a>' : ''}</div>
     <p class="view-sub">${open} item${open === 1 ? '' : 's'} to clarify${waitingInTickler ? ` · <a href="#tickler">${waitingInTickler} in the tickler</a>` : ''} · <a href="#sweep">Mind sweep</a></p>
     <form class="capture" data-capture><input type="text" name="title" placeholder="Capture anything…" autocomplete="off" enterkeyhint="done"><button class="btn primary">Add</button></form>
-    ${treeList(flattenTree(withSteps), { lead: hashChip }) || '<p class="empty">Inbox zero. Nice.</p>'}`;
+    ${treeList(flattenTree(withSteps), { lead: hashChip, extra: delegateButton }) || '<p class="empty">Inbox zero. Nice.</p>'}`;
 }
 
 export function viewTags() {

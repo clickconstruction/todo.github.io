@@ -8,8 +8,7 @@ import { isAvailable } from '../availability.js';
 import { rankNow } from '../whatnow.js';
 import { calendarEvents, liveCalendars, fmtEventTime } from '../calendars.js';
 import { ownEvents, distanceText, leaveByText } from '../events.js';
-import { dayKey, followUpDue, isWaiting, waitingPerson, messageLink, returnedFromTickler, isTickled } from '../gtd.js';
-import { openLink } from '../editors/gtd.js';
+import { dayKey, followUpDue, isWaiting, waitingPerson, nudge, returnedFromTickler, isTickled } from '../gtd.js';
 import { openSchedule, slotsFor } from '../editors/schedule.js';
 import { splitGain } from '../gain.js';
 import { capture } from '../data.js';
@@ -141,7 +140,7 @@ export async function dailyAction(el) {
     if (!t.planned_at || new Date(t.planned_at) > endOfToday() || new Date(t.planned_at) < startOfToday()) await patchT({ planned_at: atDefaultTime(startOfToday(), 'planned_at').toISOString() });
   } else if (a === 'unfocus' && t) await patchRow({ focus: focus.filter((id) => id !== t.id) });
   else if (a === 'fit' && t) { openSchedule(t); return; }
-  else if (a === 'nudge' && t) { const p = waitingPerson(t); const link = p && messageLink(p, t, { nudge: true, via: p.email ? 'email' : 'text' }); if (link) openLink(link); return; }
+  else if (a === 'nudge' && t) { nudge(t); return; } // opens your own app and logs the nudge
   else if (a === 'start') { await patchRow({ started_at: new Date().toISOString() }); window.scrollTo(0, 0); }
   else if (a === 'tomorrow' && t) { await patchT({ planned_at: atDefaultTime(addDays(startOfToday(), 1), 'planned_at').toISOString(), scheduled_at: null, scheduled_minutes: null }); toast('Planned for tomorrow'); }
   else if (a === 'nextweek' && t) { await patchT({ planned_at: atDefaultTime(addDays(startOfToday(), 7), 'planned_at').toISOString(), scheduled_at: null, scheduled_minutes: null }); toast('Planned for next week'); }

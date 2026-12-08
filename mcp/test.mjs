@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 const TOKEN = 'tt_' + 'a'.repeat(32);
 const HASH = createHash('sha256').update(TOKEN).digest('hex');
 const UID = '11111111-1111-1111-1111-111111111111';
-const db = { tasks: [], tags: [], task_tags: [], projects: [], folders: [], api_tokens: [{ id: 't1', user_id: UID, token_hash: HASH, scope: 'full' }], email_senders: [{ id: 'e1', user_id: UID, email: 'robert@douglasmining.com' }], project_tags: [], places: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], perspectives: [], imports: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], review_sessions: [], review_items: [], slipbox_notes: [], task_waits: [], events: [], daily_ticks: [], tree_links: [] };
+const db = { tasks: [], tags: [], task_tags: [], projects: [], folders: [], api_tokens: [{ id: 't1', user_id: UID, token_hash: HASH, scope: 'full' }], email_senders: [{ id: 'e1', user_id: UID, email: 'robert@douglasmining.com' }], project_tags: [], places: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], perspectives: [], imports: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], review_sessions: [], review_items: [], slipbox_notes: [], task_waits: [], events: [], daily_ticks: [], tree_links: [], task_contacts: [] };
 let n = 0; const id = () => `00000000-0000-0000-0000-${String(++n).padStart(12, '0')}`;
 // Tiny PostgREST imitation: eq/is/in filters, POST/PATCH/DELETE.
 const pushed = []; // requests to push services
@@ -244,7 +244,7 @@ assert(init.body.result.protocolVersion === '2025-06-18' && init.body.result.cap
 assert((await worker.fetch(new Request('https://mcp.todotooling.com/mcp', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }), env, ctx)).status === 202, 'notification -> 202');
 const list = await call('tools/list');
 const TOOL_NAMES = list.body.result.tools.map((x) => x.name);
-assert(list.body.result.tools.length === 82 && list.body.result.tools.every(t => t.inputSchema && !t.run), 'tools/list: 82 tools, no internals leaked');
+assert(list.body.result.tools.length === 83 && list.body.result.tools.every(t => t.inputSchema && !t.run), 'tools/list: 83 tools, no internals leaked');
 const cap = await tool('capture', { title: 'Call GVEC about utilities' });
 assert(cap.in_inbox && cap.title === 'Call GVEC about utilities', 'capture lands in inbox');
 assert((await tool('list_inbox', {})).count === 1, 'list_inbox shows it');
@@ -891,6 +891,32 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   assert(!back.waiting_on && !db.tasks.find((t) => t.id === d1.id).follow_up_at, 'update_task waiting_on null takes it back');
   const viaUpdate = await tool('update_task', { id: d1.id, waiting_on: 'Jodi' });
   assert(viaUpdate.waiting_on === 'Jodi Park' && viaUpdate.follow_up, 'update_task waiting_on by first name, follow-up defaults to a week');
+  // The contact log (task_contacts): how and when they were told. An ask, then nudges; nothing without via.
+  {
+    const d1row = () => db.tasks.find((t) => t.id === d1.id);
+    const was = { follow_up_at: d1row().follow_up_at, delegated_at: d1row().delegated_at };
+    assert(!db.task_contacts.some((c) => c.task_id === d1.id) && del.not_logged && del.item.contacts.length === 0, 'delegate, draft_nudge and update_task without via log nothing, and delegate says so');
+    const asked = new Date(Date.now() - 2 * 86400000).toISOString();
+    const told = await tool('delegate', { id: d1.id, person: 'Jodi', via: 'text', asked_at: asked, follow_up: 4, follow_up_time: '14:30' });
+    assert(told.logged.kind === 'ask' && told.logged.via === 'text' && d1row().delegated_at === asked && chicago(d1row().follow_up_at) === `${plusDays(4)}T14:30` && told.item.follow_up_at === `${plusDays(4)}T14:30` && told.item.contacts.length === 1, 'delegate with via and asked_at: the ask is logged, the asked time is set back, the follow-up carries a time');
+    const again = await tool('delegate', { id: d1.id, person: 'Jodi', via: 'email', asked_at: new Date(Date.now() - 86400000).toISOString() });
+    assert(d1row().delegated_at === asked && chicago(d1row().follow_up_at) === `${plusDays(4)}T14:30` && again.item.contacts.length === 2, 'asked again of the same person: the first ask stays the asked time and the follow-up is kept');
+    const nudged = await tool('draft_nudge', { id: d1.id, via: 'phone', note: 'left a voicemail' });
+    assert(nudged.logged.kind === 'nudge' && nudged.logged.via === 'phone' && d1row().delegated_at === asked, 'draft_nudge with via records the nudge and leaves the asked time');
+    const wl = await tool('list_waiting', { person: 'Jodi Park' });
+    const wj = wl.by_person['Jodi Park'].find((t) => t.id === d1.id);
+    assert(wj.contacts.length === 3 && wj.contacts[0].kind === 'nudge' && wj.contacts[0].note === 'left a voicemail' && wj.contacts[2].via === 'text' && wj.contacts[2].person === 'Jodi Park', 'list_waiting: each card with its contacts, newest first');
+    assert((await tool('get_task', { id: d1.id })).contacts.length === 3, 'get_task on a waiting card returns its contacts');
+    const lg = await tool('contact_log', { action: 'log', id: d1.id, via: 'chat' });
+    const fixed = await tool('contact_log', { action: 'update', contact: lg.logged.id, via: 'in_person' });
+    const gone = await tool('contact_log', { action: 'remove', contact: lg.logged.id });
+    assert(lg.logged.kind === 'nudge' && lg.contacts.length === 4 && fixed.contacts.find((c) => c.id === lg.logged.id).via === 'in_person' && gone.contacts.length === 3 && db.task_contacts.find((c) => c.id === lg.logged.id).archived_at, 'contact_log: log a nudge, correct it, remove it (archived, never deleted)');
+    err = ''; try { await tool('delegate', { id: d1.id, person: 'Jodi', via: 'text', asked_at: new Date(Date.now() + 86400000).toISOString() }); } catch (e) { err = e.message; }
+    assert(/still to come/.test(err), 'an ask cannot be dated in the future');
+    err = ''; try { await tool('delegate', { id: d1.id, person: 'Jodi', via: 'pigeon' }); } catch (e) { err = e.message; }
+    assert(/via must be one of/.test(err), 'an unknown via is refused');
+    Object.assign(d1row(), was); // as the checks below expect it
+  }
   // A "Waiting : Hiro" tag becomes Hiro's.
   const hiroTask = await tool('capture', { title: 'Hiro: quote for water heater', tags: ['Waiting : Hiro'] });
   const hiro = await tool('save_person', { name: 'Hiro', tag: 'Waiting : Hiro' });
@@ -1121,6 +1147,7 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   const jodiP = db.people.find((p) => p.email === 'jodi@parkhomes.com');
   assert(!bcc.rejected && db.tasks.length === n0 + 1 && w.title === 'Signed change order' && w.waiting_on === jodiP.id && !w.in_inbox && w.follow_up_at && w.delegated_at, 'BCC to the Inbox → Waiting For on the To person, tag stripped');
   assert(jodiP.added_via === 'email' && jodiP.name === 'Jodi Park' && w.notes.includes('Emailed Jodi Park <jodi@parkhomes.com>') && w.notes.includes('Also to: Hiro'), 'the person is created from the email, others noted');
+  assert(db.task_contacts.some((c) => c.task_id === w.id && c.kind === 'ask' && c.via === 'email' && c.person_id === jodiP.id && c.user_id === UID), 'the email is logged as the ask, by email');
   const days = Math.round((Date.parse(w.follow_up_at) - Date.now()) / 86400000);
   assert(days >= 2 && days <= 3, 'follow-up from the [3d] tag');
   await send(rawTo('Jodi Park <jodi@parkhomes.com>', 'Permit copy', 'Can you send the permit copy?'));

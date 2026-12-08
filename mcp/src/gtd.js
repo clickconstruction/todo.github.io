@@ -5,7 +5,7 @@ import { SUGGESTION_DECISIONS, pendingSuggestion, suggestionLine } from '../../j
 const ENERGY = ['low', 'medium', 'high'];
 const DECISIONS = ['next_action', 'done', 'delegate', 'project', 'someday', 'tickler', 'trash', 'reference', 'slipbox', 'reading'];
 
-export function gtdTools({ OPEN, zonedToIso, localDate, inList, tool }) {
+export function gtdTools({ OPEN, zonedToIso, localDate, localTime, inList, mustUuid, contactsOf, withContacts, tool }) {
   const today = (api) => localDate(new Date().toISOString(), api.tz);
   const plusDays = (api, n) => localDate(new Date(Date.now() + n * 86400000).toISOString(), api.tz);
   // Inbox suggestions (js/inbox-suggestion.js): one from the arguments clarify_item takes, names resolved to ids.
@@ -67,7 +67,24 @@ export function gtdTools({ OPEN, zonedToIso, localDate, inList, tool }) {
       note: 'Not sent. Give the user this draft (or the link) to send themselves.',
     };
   };
-  const followIso = (api, v) => (v === null ? null : zonedToIso(typeof v === 'number' ? plusDays(api, v) : v, 9, api.tz));
+  const hourOf = (hhmm) => { if (hhmm === undefined || hhmm === null || hhmm === '') return 9; const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm)); if (!m || +m[1] > 23 || +m[2] > 59) throw new Error('follow_up_time must be HH:MM'); return +m[1] + +m[2] / 60; };
+  const followIso = (api, v, hour = 9) => (v === null ? null : zonedToIso(typeof v === 'number' ? plusDays(api, v) : v, hour, api.tz));
+  // The contact log (task_contacts): how and when someone was told about a card. Only what the user says
+  // happened is recorded; a time is an ISO instant or a day (noon that day), never one still to come.
+  const VIA = ['email', 'text', 'in_person', 'phone', 'chat', 'task_list'];
+  const VIA_PROP = { type: 'string', enum: VIA, description: 'How they were told: email, text, in_person, phone (a call), chat, or task_list (put on their own task list)' };
+  const viaOf = (v) => { if (v === undefined || v === null || v === '') return null; if (!VIA.includes(v)) throw new Error(`via must be one of ${VIA.join(', ')}`); return v; };
+  const toldAt = (api, v, what = 'asked_at') => {
+    if (v === undefined || v === null || v === '') return new Date().toISOString();
+    let iso; try { iso = zonedToIso(String(v), 12, api.tz); } catch { throw new Error(`${what} must be a time (ISO) or YYYY-MM-DD`); }
+    if (new Date(iso).getTime() > Date.now() + 60000) throw new Error(`${what} is still to come; it says when they were told`);
+    return iso;
+  };
+  const noteOf = (v) => String(v || '').trim().slice(0, 500);
+  const logContact = async (api, t, p, { kind, via, at, note }) => {
+    const [row] = await api.q('task_contacts', { method: 'POST', prefer: 'return=representation', body: { user_id: api.userId, task_id: t.id, person_id: p.id, kind, via, at, note: noteOf(note) } });
+    return { id: row.id, kind, via, at: localTime(at, api.tz), person: p.name, note: noteOf(note) || undefined };
+  };
   // Groups (what someone is to the user; one each) and projects (any number, with a role word). Groups are
   // archived, never deleted; the database files an archived group's people under "no group".
   const allGroups = (api) => api.q(`people_groups?${api.u}&order=sort.asc,name.asc&select=*`);
@@ -168,7 +185,7 @@ export function gtdTools({ OPEN, zonedToIso, localDate, inList, tool }) {
             return { decision: a.decision, item: (await api.shape([await api.task(t.id)]))[0], note: 'Dropped (never deleted); restore with update_task status open.' };
           case 'delegate':
             if (!a.person) throw new Error('delegate needs person');
-            return { decision: a.decision, ...(await tool('delegate').run(api, { id: t.id, person: a.person, follow_up: a.follow_up })) };
+            return { decision: a.decision, ...(await tool('delegate').run(api, { id: t.id, person: a.person, follow_up: a.follow_up, follow_up_time: a.follow_up_time, via: a.via, asked_at: a.asked_at })) };
           case 'tickler':
             if (!a.date) throw new Error('tickler needs date (YYYY-MM-DD)');
             return { decision: a.decision, ...(await tool('tickle').run(api, { id: t.id, date: a.date })) };
@@ -207,27 +224,45 @@ export function gtdTools({ OPEN, zonedToIso, localDate, inList, tool }) {
     },
     {
       name: 'delegate',
-      description: 'Delegate an action: it waits on a person (not the user\'s next action) with a follow-up date, and stays in its project. Returns a drafted request (mailto/sms link) for the user to send themselves; nothing is sent. New names become people (add email/phone to include a link).',
+      description: 'Delegate an action: it waits on a person (not the user\'s next action) with a follow-up day and time, and stays in its project. Returns a drafted request (mailto/sms link) for the user to send themselves; nothing is sent. New names become people (add email/phone to include a link). When the user says how they told the person, pass via (and asked_at when it was earlier than now): that is recorded as the ask in the card\'s contact log, and the card\'s "asked" time is its earliest ask. Without via nothing is logged; call again with via once they have told them (the follow-up is kept).',
       inputSchema: {
         type: 'object',
         properties: {
           id: { type: 'string' }, person: { type: 'string', description: 'Name or id' },
-          follow_up: { type: ['string', 'integer'], description: 'YYYY-MM-DD, or days from today (default 7)' },
+          follow_up: { type: ['string', 'integer'], description: 'YYYY-MM-DD, or days from today (default: the user\'s Waiting For setting, a week unless changed)' },
+          follow_up_time: { type: 'string', description: 'HH:MM in the user\'s time zone (default 09:00)' },
+          via: VIA_PROP,
+          asked_at: { type: 'string', description: 'When they were told (with via): an ISO time, or YYYY-MM-DD for some time that day. Default now; never a time still to come' },
+          note: { type: 'string', description: 'A short note for the log line (with via)' },
           email: { type: 'string' }, phone: { type: 'string' },
         },
         required: ['id', 'person'],
       },
       async run(api, a) {
         const t = await api.task(a.id);
+        const via = viaOf(a.via);
+        if (!via && (a.asked_at || a.note)) throw new Error('asked_at and note go with via (how they were told)');
+        const told = toldAt(api, a.asked_at);
+        const hour = hourOf(a.follow_up_time);
         const p = await api.resolvePerson(a.person, { create: true, email: a.email, phone: a.phone });
-        await api.q(`tasks?${api.u}&id=eq.${t.id}`, { method: 'PATCH', body: { waiting_on: p.id, delegated_at: new Date().toISOString(), follow_up_at: followIso(api, a.follow_up ?? 7), in_inbox: false, tickler: false, ...(t.tickler ? { defer_at: null } : {}) } });
-        const [shaped] = await api.shape([await api.task(t.id)]);
-        return { item: shaped, person: personOut(p), message: draft(p, t) };
+        // Asked again of the same person: the first ask stays the card's "asked" time, and the follow-up stays
+        // unless a new one is given.
+        const same = t.waiting_on === p.id;
+        const first = same && t.delegated_at && new Date(t.delegated_at) < new Date(told) ? t.delegated_at : told;
+        const keep = same && t.follow_up_at && a.follow_up === undefined;
+        const follow = keep
+          ? (a.follow_up_time ? zonedToIso(localDate(t.follow_up_at, api.tz), hour, api.tz) : t.follow_up_at)
+          : followIso(api, a.follow_up ?? ((api.settings || {}).waiting_followup_days || 7), hour);
+        await api.q(`tasks?${api.u}&id=eq.${t.id}`, { method: 'PATCH', body: { waiting_on: p.id, delegated_at: first, follow_up_at: follow, in_inbox: false, tickler: false, ...(t.tickler ? { defer_at: null } : {}) } });
+        const logged = via ? await logContact(api, t, p, { kind: 'ask', via, at: told, note: a.note }) : undefined;
+        const row = await api.task(t.id);
+        const [shaped] = await withContacts(api, [row], await api.shape([row]));
+        return { item: shaped, person: personOut(p), message: draft(p, t), logged, ...(via ? {} : { not_logged: 'Nothing is in the contact log yet. Once the user has told them, call delegate again with via.' }) };
       },
     },
     {
       name: 'list_waiting',
-      description: 'Waiting For: open items delegated to (or tagged for) someone, grouped by person, soonest follow-up first, with follow_up_due when it is today or past. Offer to nudge (draft_nudge) or mark done.',
+      description: 'Waiting For: open items delegated to (or tagged for) someone, grouped by person, soonest follow-up first, with follow_up_due when it is today or past, the follow-up with its time (follow_up_at) and contacts: each time the person was told (ask or nudge), how and when, newest first. Offer to nudge (draft_nudge) or mark done.',
       inputSchema: { type: 'object', properties: { person: { type: 'string' }, due_only: { type: 'boolean', description: 'Only follow-ups due today or earlier' } } },
       async run(api, a) {
         const { people, isWaiting, personFor } = await api.waitingRule();
@@ -236,7 +271,7 @@ export function gtdTools({ OPEN, zonedToIso, localDate, inList, tool }) {
         const end = zonedToIso(today(api), 24, api.tz);
         const rows = open.filter((t) => isWaiting(t) && (!only || (personFor(t) || {}).id === only.id) && (!a.due_only || (t.follow_up_at && t.follow_up_at < end)))
           .sort((x, y) => String(x.follow_up_at || '9').localeCompare(String(y.follow_up_at || '9')));
-        const shaped = await api.shape(rows);
+        const shaped = await withContacts(api, rows, await api.shape(rows));
         const by = {};
         rows.forEach((t, i) => { const p = personFor(t); const k = p ? p.name : 'Someone'; (by[k] = by[k] || []).push({ ...shaped[i], follow_up_due: !!(t.follow_up_at && t.follow_up_at < end) || undefined }); });
         return { count: rows.length, follow_ups_due: rows.filter((t) => t.follow_up_at && t.follow_up_at < end).length, by_person: by, people: people.length };
@@ -244,15 +279,61 @@ export function gtdTools({ OPEN, zonedToIso, localDate, inList, tool }) {
     },
     {
       name: 'draft_nudge',
-      description: 'Draft a follow-up (nudge) for a waiting item: returns the message and a mailto/sms link for the user to send. Nothing is sent. Optionally snooze the follow-up by days.',
-      inputSchema: { type: 'object', properties: { id: { type: 'string' }, snooze_days: { type: 'integer', description: 'Move the follow-up this many days from today' } }, required: ['id'] },
+      description: 'Draft a follow-up (nudge) for a waiting item: returns the message and a mailto/sms link for the user to send. Nothing is sent. Optionally snooze the follow-up by days. Once the user says the nudge has gone (or that they nudged another way), pass via (and at when it was earlier): that records the nudge in the card\'s contact log.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string' }, snooze_days: { type: 'integer', description: 'Move the follow-up this many days from today' },
+        via: { ...VIA_PROP, description: `Record the nudge as made this way. ${VIA_PROP.description}` }, at: { type: 'string', description: 'When they were nudged (with via): an ISO time or YYYY-MM-DD. Default now' }, note: { type: 'string', description: 'A short note for the log line (with via)' } }, required: ['id'] },
       async run(api, a) {
         const t = await api.task(a.id);
         const { personFor } = await api.waitingRule();
         const p = personFor(t);
         if (!p) throw new Error('That item is not waiting on anyone');
+        const via = viaOf(a.via);
+        if (!via && (a.at || a.note)) throw new Error('at and note go with via (how they were nudged)');
+        const at = toldAt(api, a.at, 'at');
         if (a.snooze_days) await api.q(`tasks?${api.u}&id=eq.${t.id}`, { method: 'PATCH', body: { follow_up_at: followIso(api, Number(a.snooze_days)) } });
-        return { person: personOut(p), message: draft(p, t, true), follow_up: a.snooze_days ? plusDays(api, Number(a.snooze_days)) : localDate(t.follow_up_at, api.tz) };
+        const logged = via ? await logContact(api, t, p, { kind: 'nudge', via, at, note: a.note }) : undefined;
+        return { person: personOut(p), message: draft(p, t, true), follow_up: a.snooze_days ? plusDays(api, Number(a.snooze_days)) : localDate(t.follow_up_at, api.tz), logged };
+      },
+    },
+    {
+      name: 'contact_log',
+      description: 'A card\'s contact log: each time the user told someone about it (kind ask = handing it over, nudge = a later check-in), with how (via) and when (at). list reads a card\'s log, newest first. log adds a line (the person defaults to whoever the card waits on). update corrects how, when or the note of one line; remove takes out one made by mistake (archived, never deleted) and restore puts it back. The card\'s "asked" time follows its earliest ask. Record only what the user says happened.',
+      inputSchema: { type: 'object', properties: {
+        action: { type: 'string', enum: ['list', 'log', 'update', 'remove', 'restore'] },
+        id: { type: 'string', description: 'The card (list, log)' },
+        contact: { type: 'string', description: 'A log line\'s id (update, remove, restore)' },
+        kind: { type: 'string', enum: ['ask', 'nudge'], description: 'log: default nudge' },
+        via: VIA_PROP, at: { type: 'string', description: 'When: an ISO time or YYYY-MM-DD. Default now (log); never a time still to come' },
+        note: { type: 'string' }, person: { type: 'string', description: 'log: name or id, when not the person the card waits on' },
+      }, required: ['action'] },
+      async run(api, a) {
+        const logOf = async (taskId) => (await contactsOf(api, [taskId])).get(taskId) || [];
+        if (a.action === 'list' || a.action === 'log') {
+          const t = await api.task(a.id);
+          if (a.action === 'log') {
+            const via = viaOf(a.via);
+            if (!via) throw new Error('log needs via (how they were told)');
+            const kind = a.kind || 'nudge';
+            if (!['ask', 'nudge'].includes(kind)) throw new Error('kind must be ask or nudge');
+            const p = a.person ? await api.resolvePerson(a.person) : (await api.waitingRule()).personFor(t);
+            if (!p) throw new Error('That item is not waiting on anyone; say who with person');
+            const logged = await logContact(api, t, p, { kind, via, at: toldAt(api, a.at, 'at'), note: a.note });
+            return { id: t.id, title: t.title, logged, contacts: await logOf(t.id) };
+          }
+          return { id: t.id, title: t.title, contacts: await logOf(t.id) };
+        }
+        if (!['update', 'remove', 'restore'].includes(a.action)) throw new Error('action must be list, log, update, remove or restore');
+        const [c] = await api.q(`task_contacts?${api.u}&id=eq.${mustUuid(a.contact, 'contact')}&select=*`);
+        if (!c) throw new Error('No such line in the contact log');
+        const patch = {};
+        if (a.action === 'update') {
+          if (a.via !== undefined) patch.via = viaOf(a.via) || c.via;
+          if (a.at !== undefined) patch.at = toldAt(api, a.at, 'at');
+          if (a.note !== undefined) patch.note = noteOf(a.note);
+          if (!Object.keys(patch).length) throw new Error('update needs via, at or note');
+        } else patch.archived_at = a.action === 'remove' ? new Date().toISOString() : null;
+        await api.q(`task_contacts?${api.u}&id=eq.${c.id}`, { method: 'PATCH', body: patch });
+        return { contact: c.id, action: a.action, contacts: await logOf(c.task_id) };
       },
     },
     {
@@ -348,7 +429,7 @@ export function gtdTools({ OPEN, zonedToIso, localDate, inList, tool }) {
     },
     {
       name: 'list_agenda',
-      description: 'What to discuss with a person (their Agenda), plus what the user is waiting on them for. Use before a meeting or call.',
+      description: 'What to discuss with a person (their Agenda), plus what the user is waiting on them for (each with its contacts: how and when they were asked and nudged). Use before a meeting or call.',
       inputSchema: { type: 'object', properties: { person: { type: 'string' } }, required: ['person'] },
       async run(api, a) {
         const p = await api.resolvePerson(a.person);
@@ -357,7 +438,7 @@ export function gtdTools({ OPEN, zonedToIso, localDate, inList, tool }) {
         return {
           person: personOut(p),
           agenda: await api.shape(open.filter((t) => t.agenda_for === p.id)),
-          waiting_on_them: await api.shape(open.filter((t) => !t.agenda_for && isWaiting(t) && (personFor(t) || {}).id === p.id)),
+          waiting_on_them: await (async () => { const rows = open.filter((t) => !t.agenda_for && isWaiting(t) && (personFor(t) || {}).id === p.id); return withContacts(api, rows, await api.shape(rows)); })(),
         };
       },
     },
@@ -388,7 +469,7 @@ export function gtdTools({ OPEN, zonedToIso, localDate, inList, tool }) {
       inputSchema: { type: 'object', properties: {} },
       async run(api) {
         const rows = await api.q(`tasks?${api.u}&${OPEN}&tickler=is.true&defer_at=gt.${new Date().toISOString()}&order=defer_at.asc&select=*`);
-        const shaped = await api.shape(rows);
+        const shaped = await withContacts(api, rows, await api.shape(rows));
         const by = {};
         shaped.forEach((t) => { (by[t.defer] = by[t.defer] || []).push(t); });
         return { count: rows.length, by_day: by };

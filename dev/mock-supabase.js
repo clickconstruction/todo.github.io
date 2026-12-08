@@ -64,7 +64,7 @@
         { id: 'pl2', user_id: uid, name: 'Office', address: '200 Travis St', lat: 29.8000, lng: -95.3700, google_place_id: null, radius_m: 152, notes: '', archived_at: null, created_at: at(-9), updated_at: at(-9) },
         { id: 'pl3', user_id: uid, name: 'Old storage unit', address: '', lat: 29.9, lng: -95.5, google_place_id: null, radius_m: 402, notes: '', archived_at: at(-2), created_at: at(-30), updated_at: at(-2) },
       ],
-      daily_ticks: [], tree_links: [], task_waits: [], events: [], perspectives: [], imports: [], settle_ops: [], review_sessions: [], review_items: [], slipbox_notes: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], api_tokens: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], email_senders: [{ id: 'e1', user_id: uid, email: 'robert@douglasmining.com', created_at: at(-10) }],
+      daily_ticks: [], tree_links: [], task_waits: [], events: [], perspectives: [], imports: [], settle_ops: [], review_sessions: [], review_items: [], slipbox_notes: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], task_contacts: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], api_tokens: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], email_senders: [{ id: 'e1', user_id: uid, email: 'robert@douglasmining.com', created_at: at(-10) }],
     };
   }
 
@@ -195,6 +195,26 @@
     while (stack.length) { const k = stack.pop(); if (k === `${r.node_kind}:${r.node_id}`) return 'That would make a loop: it already rests on this one.'; if (seen.has(k)) continue; seen.add(k); livel.filter((l) => `${l.node_kind}:${l.node_id}` === k).forEach((l) => stack.push(`${l.requires_kind}:${l.requires_id}`)); if (k.startsWith('task:')) { const t = tables.tasks.find((x) => x.id === k.slice(5)); if (t && t.project_id) stack.push(`project:${t.project_id}`); } }
     return null;
   }
+  // Mirrors task_contacts_guard and task_contacts_first_ask (migration 20261116000001): both ends are the
+  // owner's, a contact stays on its card, person and kind, and the first ask is the card's delegated_at.
+  const VIA = ['email', 'text', 'in_person', 'phone', 'chat', 'task_list'];
+  function contactGuard(r, before) {
+    if (before && (before.task_id !== r.task_id || before.person_id !== r.person_id || before.kind !== r.kind)) return 'A contact stays on its card and its person.';
+    if (!tables.tasks.some((t) => t.id === r.task_id && t.user_id === r.user_id) || !tables.people.some((p) => p.id === r.person_id && p.user_id === r.user_id)) return 'The card and the person must both be yours.';
+    if (!['ask', 'nudge'].includes(r.kind) || !VIA.includes(r.via)) return 'new row for relation "task_contacts" violates check constraint';
+    return null;
+  }
+  function firstAsk(r, before) {
+    if (r.kind !== 'ask') return;
+    const t = tables.tasks.find((x) => x.id === r.task_id);
+    if (!t || t.waiting_on !== r.person_id) return;
+    const ms = (iso) => new Date(iso).getTime();
+    if (!r.archived_at && (!t.delegated_at || ms(r.at) < ms(t.delegated_at))) { t.delegated_at = r.at; return; }
+    if (before && !before.archived_at && t.delegated_at && ms(before.at) === ms(t.delegated_at) && (ms(r.at) !== ms(before.at) || r.archived_at)) {
+      const left = tables.task_contacts.filter((c) => c.task_id === t.id && c.person_id === r.person_id && c.kind === 'ask' && !c.archived_at && ms(c.at) >= ms(before.at)).map((c) => c.at).sort((a, b) => ms(a) - ms(b))[0];
+      if (left) t.delegated_at = left;
+    }
+  }
   // Mirrors tasks_daily_guard / daily_ticks_guard (migration 20261101000001).
   const dayStr = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   function tickGuard(r, before) {
@@ -307,11 +327,12 @@
     notifications: () => ({ task_id: null, project_id: null, offset_minutes: 0, at: null, sent_at: null }),
     people: () => ({ email: null, phone: null, notes: '', tag_id: null, group_id: null, sort: 0, archived_at: null, added_via: 'app' }),
     people_groups: () => ({ sort: 0, archived_at: null }),
+    task_contacts: () => ({ kind: 'ask', at: now(), note: '', archived_at: null }),
     project_people: () => ({ role: '' }),
     reference_items: () => ({ body: '', topic: '', secret_value: null, project_id: null, archived_at: null }),
     attachments: () => ({ task_id: null, project_id: null, reference_id: null, size: 0, mime: 'application/octet-stream', archived_at: null }),
   };
-  const NO_DELETE = { tree_links: 'links are archived, not deleted.', daily_ticks: 'ticks are kept.', daily_reviews: 'daily reviews are kept.', checklists: 'checklists are archived, not deleted.', checklist_runs: 'runs are kept.', areas: 'areas are archived, not deleted.', goals: 'goals are achieved or dropped, not deleted.', weekly_reviews: 'reviews are kept.', people: 'people are archived, not deleted.', people_groups: 'groups are archived, not deleted.', reference_items: 'reference items are archived, not deleted.', calendars: 'calendars are archived, not deleted.', events: 'events are archived, not deleted.', project_templates: 'templates are archived, not deleted.', imports: 'imports are kept.', perspectives: 'perspectives are archived, not deleted.', attachments: 'attachments are archived, not deleted.', places: 'places are archived, not deleted.', tasks: 'tasks are archived, not deleted.', projects: 'projects are archived, not deleted.', folders: 'folders are archived, not deleted.' };
+  const NO_DELETE = { tree_links: 'links are archived, not deleted.', daily_ticks: 'ticks are kept.', daily_reviews: 'daily reviews are kept.', checklists: 'checklists are archived, not deleted.', checklist_runs: 'runs are kept.', areas: 'areas are archived, not deleted.', goals: 'goals are achieved or dropped, not deleted.', weekly_reviews: 'reviews are kept.', people: 'people are archived, not deleted.', people_groups: 'groups are archived, not deleted.', task_contacts: 'contacts are kept, not deleted.', reference_items: 'reference items are archived, not deleted.', calendars: 'calendars are archived, not deleted.', events: 'events are archived, not deleted.', project_templates: 'templates are archived, not deleted.', imports: 'imports are kept.', perspectives: 'perspectives are archived, not deleted.', attachments: 'attachments are archived, not deleted.', places: 'places are archived, not deleted.', tasks: 'tasks are archived, not deleted.', projects: 'projects are archived, not deleted.', folders: 'folders are archived, not deleted.' };
 
   // ----- PostgREST-ish filter parsing for .or() strings -----
   function splitTop(s) {
@@ -356,9 +377,10 @@
         if (table === 'task_waits') { for (const r of add) { const err = waitsGuard(r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'daily_ticks') { for (const r of add) { const err = tickGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'tree_links') { for (const r of add) { const err = linkGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'task_contacts') { for (const r of add) { const err = contactGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'goals') { for (const r of add) { if (!['goal', 'milestone', 'destination'].includes(r.kind)) return { data: null, error: { message: 'new row for relation "goals" violates check constraint' } }; } }
         rows.push(...add);
-        add.forEach((r) => { if (table === 'projects') { reviewSchedule(r); projectStatusChange(r, null); } if (table === 'tasks') taskRules(r, null); if (table === 'notifications') { fireAt(r); history(r, 'notification', null, { kind: r.kind, offset_minutes: r.offset_minutes, at: r.at }); } });
+        add.forEach((r) => { if (table === 'projects') { reviewSchedule(r); projectStatusChange(r, null); } if (table === 'tasks') taskRules(r, null); if (table === 'notifications') { fireAt(r); history(r, 'notification', null, { kind: r.kind, offset_minutes: r.offset_minutes, at: r.at }); } if (table === 'task_contacts') firstAsk(r, null); });
         return { data: add.map(copy), error: null };
       }
       if (st.op === 'update') {
@@ -368,6 +390,7 @@
         }
         if (table === 'daily_ticks') { for (const r of hit) { const err = tickGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'tree_links') { for (const r of hit) { const err = linkGuard({ ...r, ...st.payload }, r.id); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'task_contacts') { for (const r of hit) { const err = contactGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
         hit.forEach((r) => {
           const before = { ...r };
           Object.assign(r, st.payload, { updated_at: now() });
@@ -375,6 +398,7 @@
           if (table === 'projects') { reviewSchedule(r, before); projectStatusChange(r, before.status); }
           if (table === 'people_groups' && r.archived_at && !before.archived_at) tables.people.forEach((p) => { if (p.group_id === r.id) p.group_id = null; }); // people_groups_archive
           if (table === 'tasks') taskRules(r, before);
+          if (table === 'task_contacts') firstAsk(r, before);
           if (table === 'tasks' && r.project_id !== before.project_id) follow(r);
           if (table === 'notifications') fireAt(r, before);
           if (table === 'tasks' || table === 'projects') logChanges(table, before, r);

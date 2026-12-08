@@ -42,7 +42,7 @@ const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const INSTRUCTIONS = `Todo Tooling is the user's GTD system. Capture anything new with capture (it lands in the Inbox).
 What do I gain?: every action can carry the user's gain (why it's worth doing; a project's gain is its purpose). When capturing, ask what they gain if it isn't obvious and pass it as gain; capture then says which project it fits. Never present your own wording as theirs: drafts go in with gain_suggested (or gains action suggest) and show as "Claude suggested" until kept. Use gains to explain priorities, and gains missing / report to help them drop ideas with no clear payoff.
 Clarify inbox items one at a time with clarify_item (next_action, done, delegate, project, someday, tickler, trash, reference), or with update_task: an item leaves the Inbox once it has a project, a tag or a person (waiting_on / agenda_for). Inbox suggestions: when the user asks you to draft, prepare or go through their Inbox with them, call list_inbox and put a suggestion on each item (clarify_item mode "suggest", all at once in items, a short note each, only projects, tags and people that exist); they press Submit in Process Inbox, where your suggestion shows beside their own choices. Decide for them (mode do, or decision "suggested" to press Submit) only when they say so.
-Delegation: delegate (or update_task waiting_on + follow_up) makes an item wait on a person; it is then not a next action. You never send anything: delegate and draft_nudge return a drafted message and mailto/sms link for the user to send. list_waiting shows follow-ups due; add_agenda_item/list_agenda keep what to discuss with someone. People: list_people, save_person.
+Delegation: delegate (or update_task waiting_on + follow_up) makes an item wait on a person; it is then not a next action. You never send anything: delegate and draft_nudge return a drafted message and mailto/sms link for the user to send. Each card keeps a contact log of how and when its person was told: pass via (email, text, in_person, phone, chat, task_list) and, when it was earlier, asked_at to delegate once the user says how they told them, and via to draft_nudge once a nudge has gone; contact_log reads and corrects the log. Record only what the user says happened. list_waiting shows follow-ups due, with each card's contacts; add_agenda_item/list_agenda keep what to discuss with someone. People: list_people, save_person.
 Tickler: tickle puts an item (or a new reminder) out of sight until a day, then it is back in the Inbox. Reference: search_reference / save_reference hold non-actionable information (codes, warranties); reveal hidden values only when the user asks. Energy (low/medium/high) is set with update_task and filtered with list_tasks max_energy.
 Use planned for when the user intends to work on something and due only for hard deadlines; flagged means "important now". Dates are YYYY-MM-DD in the user's timezone; a plain date lands at the user's default time (Settings → Dates).
 Never complete, reschedule or re-file tasks the user did not ask you to change.
@@ -283,6 +283,9 @@ export async function emailToWaiting(api, parsed, from, recipients) {
   const [row] = await api.q('tasks', { method: 'POST', prefer: 'return=representation', body: {
     user_id: api.userId, title: (tagged.subject || base.title).slice(0, 300), notes, gain: base.gain || '', source: 'email', in_inbox: false,
     waiting_on: person.id, delegated_at: new Date().toISOString(), follow_up_at: zonedToIso(day, 9, api.tz) } });
+  // The email was the ask: one line in the card's contact log. The card is already made, so a failure here
+  // is left alone rather than bounce the email and make the card twice.
+  try { await api.q('task_contacts', { method: 'POST', body: { user_id: api.userId, task_id: row.id, person_id: person.id, kind: 'ask', via: 'email', at: row.delegated_at || new Date().toISOString(), note: '' } }); } catch { /* the log line is extra */ }
   return row;
 }
 
@@ -408,6 +411,29 @@ async function byIds(ids, read) {
   const out = [];
   for (let i = 0; i < ids.length; i += 150) out.push(...await read(ids.slice(i, i + 150)));
   return out;
+}
+// The contact log (task_contacts): each time the user told someone about a card (kind ask = handing it
+// over, nudge = a later check-in), with how (via) and when (at). One read for any number of cards, 150 ids
+// a request, newest first; archived lines (made by mistake) stay out. People are already read by shape().
+async function contactsOf(api, ids) {
+  const by = new Map();
+  if (!ids.length) return by;
+  const [rows, people] = await Promise.all([
+    byIds(ids, (part) => api.q(`task_contacts?${api.u}&archived_at=is.null&task_id=${inList(part)}&select=id,task_id,person_id,kind,via,at,note`)),
+    api.q(`people?${api.u}&select=*`),
+  ]);
+  const name = new Map(people.map((x) => [x.id, x.name]));
+  [...rows].sort((a, b) => new Date(b.at) - new Date(a.at)).forEach((c) => {
+    if (!by.has(c.task_id)) by.set(c.task_id, []);
+    by.get(c.task_id).push({ id: c.id, kind: c.kind, via: c.via, at: localTime(c.at, api.tz), person: name.get(c.person_id) || null, note: c.note || undefined });
+  });
+  return by;
+}
+// Waiting cards say how their person was told: the log, and the follow-up with its time of day.
+async function withContacts(api, rows, shaped) {
+  const by = await contactsOf(api, rows.map((t) => t.id));
+  rows.forEach((t, i) => { if (t.follow_up_at) shaped[i].follow_up_at = localTime(t.follow_up_at, api.tz); shaped[i].contacts = by.get(t.id) || []; });
+  return shaped;
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function mustUuid(v, field) {
@@ -1402,11 +1428,13 @@ const TOOLS = [
   },
   {
     name: 'get_task',
-    description: 'Get one task with its notes, project, tags, dates, repeat, notifications, attachments (with download links valid for an hour), the tasks it is part of (part_of, nearest first) and its steps as a nested tree with progress (done/total over the smallest steps).',
+    description: 'Get one task with its notes, project, tags, dates, repeat, notifications, attachments (with download links valid for an hour), the tasks it is part of (part_of, nearest first) and its steps as a nested tree with progress (done/total over the smallest steps). A delegated card also carries contacts: each time its person was told (ask or nudge), how and when, newest first.',
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
     async run(api, { id }) {
       const shaped = await taskWithTree(api, id);
       if (shaped.attachments) shaped.attachments = await api.withLinks('task_id', shaped.id);
+      const log = (await contactsOf(api, [shaped.id])).get(shaped.id); // how and when its person was told
+      if (log || shaped.waiting_on) shaped.contacts = log || [];
       return shaped;
     },
   },
@@ -2453,7 +2481,7 @@ const TOOLS = [
     },
   },
 ];
-TOOLS.push(...gtdTools({ OPEN, zonedToIso, localDate, inList, tool: (name) => TOOLS.find((t) => t.name === name) }));
+TOOLS.push(...gtdTools({ OPEN, zonedToIso, localDate, localTime, inList, mustUuid, contactsOf, withContacts, tool: (name) => TOOLS.find((t) => t.name === name) }));
 // Available actions (not Inbox items) with what What now? needs to filter and rank them.
 async function availableTasks(api) {
   const [open, projects, tags, links, projectLinks, people, taskWaits] = await Promise.all([

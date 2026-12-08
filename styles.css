@@ -916,6 +916,73 @@ label.flag-toggle input { width: 22px; height: 22px; flex: none; }
 .gtd-sheet .gtd-item { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-weight: 600; overflow-wrap: anywhere; }
 .gtd-sheet textarea { min-height: 90px; }
 .gtd-sheet input[type=date] { margin-top: 6px; }
+/* Delegate: two panes (the card, then three numbered steps); one column with the card folded on a phone */
+.sheet form.dg-form { display: block; container: dg / inline-size; }
+.dg { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.dg-card { border-radius: 12px; background: var(--surface-2); padding: 12px 14px; min-width: 0; align-self: start; }
+.dg-card summary { cursor: pointer; display: grid; gap: 2px; list-style: none; }
+.dg-card summary::-webkit-details-marker { display: none; }
+.dg-card summary::after { content: 'Show the card ▾'; font-size: 12px; color: var(--accent); font-weight: 600; }
+.dg-card[open] summary::after { content: 'Hide ▴'; }
+.dg-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.dg-card-title { font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.dg-card-body { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.dg-fact { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.dg-fact > span { display: block; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+.dg-gain { color: var(--ok); }
+.dg-notes { white-space: pre-wrap; max-height: 220px; overflow: auto; line-height: 1.45; }
+.dg-card-body .btn { justify-self: start; }
+.dg-main { display: grid; gap: 14px; min-width: 0; align-content: start; }
+.dg-step { display: grid; gap: 10px; min-width: 0; padding-left: 38px; position: relative; }
+.dg-step h3 { margin: 0; font-size: 15px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.dg-step h3 .hint { font-weight: 400; font-size: 13px; }
+.dg-num { position: absolute; left: 0; top: -2px; width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; border: 2px solid var(--line); color: var(--muted); background: var(--surface); }
+.dg-step.done .dg-num { background: var(--ok); border-color: var(--ok); color: #fff; }
+.dg-step:not(:last-of-type)::before { content: ''; position: absolute; left: 12px; top: 28px; bottom: -12px; width: 2px; background: var(--line); }
+.dg-step.done:not(:last-of-type)::before { background: color-mix(in srgb, var(--ok) 55%, var(--line)); }
+.dg-step .chip-row { margin: 0; }
+.dg .chip-btn { font-size: 14px; border: 1px solid var(--line); }
+.dg .chip-btn.on { border-color: var(--accent); }
+.dg-send { display: flex; flex-wrap: wrap; gap: 8px; }
+.dg-send .btn { flex: 1 1 auto; }
+.dg-untold { margin: 0; font-style: italic; }
+.dg-told { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 14px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.dg-told select, .dg-told input { width: auto; min-width: 0; padding: 6px 8px; font-size: 14px; margin: 0; }
+.dg-error { margin: 0; padding: 8px 10px; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--due); background: color-mix(in srgb, var(--due) 10%, transparent); }
+.dg-preview { border: 1px dashed var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; min-width: 0; }
+.dg-pv-head { font-weight: 700; font-size: 14px; display: flex; align-items: center; }
+.dg-pv-row { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.dg-pv-check { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); margin-top: 1px; }
+.dg-pv-row .row-main { min-width: 0; }
+.dg-pv-row .row-title { overflow-wrap: anywhere; }
+.untold { font-style: italic; }
+/* A card's contact log (the panel and the editor), an Inbox row's Delegate button, the panel's own */
+.ct-log { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+.ct-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ct-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+.ct-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ct-item { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; width: 100%; padding: 6px 8px; margin: 0 -8px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; box-sizing: content-box; }
+.ct-item:hover, .ct-item:focus-visible { background: var(--surface); outline: none; }
+.ct-when { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.ct-note { grid-column: 1 / -1; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.ct-none { margin: 0; }
+.row-delegate { flex: none; align-self: center; display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; font-size: 13px; min-height: 32px; color: var(--muted); }
+.row-delegate:hover, .row-delegate:focus-visible { color: var(--text); }
+@media (max-width: 560px) { .row-delegate-word { display: none; } .row-delegate { padding: 5px 8px; } }
+.inspector-head .insp-delegate { padding: 4px 10px; font-size: 13px; min-height: 30px; }
+.inspector-head .save-state { margin-left: auto; margin-right: 10px; }
+.dg .dg-when input { margin-top: 0; }
+.dg input[type=datetime-local], .dg input[type=time], .contact-form input[type=datetime-local] { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); outline: none; }
+.dg .dg-told input[type=datetime-local] { width: auto; padding: 6px 8px; background: var(--surface); }
+.dg .dg-told select { background: var(--surface); }
+.dg-foot { position: sticky; bottom: 0; display: grid; gap: 8px; background: var(--surface); padding: 10px 0 2px; margin-top: -4px; z-index: 1; } /* the button and what it still needs stay in view */
+.dg .actions .right { flex-wrap: wrap; justify-content: flex-end; }
+@container dg (min-width: 760px) { /* by the dialog's own width, not the window's */
+  .dg { grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 24px; }
+  .dg-card summary { cursor: default; pointer-events: none; }
+  .dg-card summary::after, .dg-card[open] summary::after { content: none; }
+}
+@media (min-width: 900px) { .sheet form.dg-form { padding: 24px; } }
 .secret-edit { display: flex; gap: 8px; align-items: center; }
 .secret-edit input { flex: 1; min-width: 0; }
 .waiting-field { display: grid; gap: 10px; }

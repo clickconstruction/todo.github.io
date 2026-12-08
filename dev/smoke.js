@@ -3302,23 +3302,61 @@ async function delegation(check) {
   const hiro = T().people.find((p) => p.name === 'Hiro');
   check('Hiro is a person linked to the Waiting : Hiro tag', hiro && hiro.tag_id === 'g4');
   check('the tagged item counts as waiting on Hiro (not available)', has(undefined, 'pick up cp33') && !isAvailable(db.tasks.find((t) => t.id === 't10')));
-  // Delegate a project action to someone new, with an email.
+  // Delegate a project action to someone new: the dialog in two panes, three numbered steps.
   const t = db.tasks.find((x) => x.id === 't2');
   const { openDelegate } = await import('/js/editors/gtd.js');
+  const { openEditor } = await import('/js/editors/task.js');
+  const { toDateTimeInput } = await import('/js/dates.js');
+  const fire = (el, type = 'input') => el.dispatchEvent(new Event(type, { bubbles: true }));
+  const stepDone = (n) => $(`#sheet [data-dg-step="${n}"]`).classList.contains('done');
+  const numOf = (n) => $(`#sheet [data-dg-step="${n}"] [data-dg-num]`).textContent;
+  const box = (sel) => $(`#sheet ${sel}`).getBoundingClientRect();
+  const short = (d) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toLowerCase();
   openDelegate(t);
   await wait(80);
   const f = $('#sheet form');
-  f.elements.person.value = 'Jodi Park'; f.elements.person.dispatchEvent(new Event('input', { bubbles: true }));
-  f.elements.email.value = 'jodi@example.com'; f.elements.email.dispatchEvent(new Event('input', { bubbles: true }));
-  check('the message is drafted for Jodi', f.elements.message.value.startsWith('Hi Jodi,') && f.elements.message.value.includes('Order fittings for Jodi'));
-  check('Email button appears once there is an address', !$('#sheet [data-via=email]').hidden && has('#sheet [data-via=email]', 'email jodi'));
+  check('the card on the left: title, Added, notes, project, Edit details', has('#sheet .dg-card', 'delegating', 'order fittings for jodi', 'added', 'notes', 'project', db.projects.find((p) => p.id === 'p1').name) && !!$('#sheet [data-dg-edit]') && $('#sheet .dg-card').open, text('#sheet .dg-card'));
+  check('three numbered steps on the right, beside the card', $$('#sheet [data-dg-step]').length === 3 && has('#sheet .dg-main', 'tell them', 'their waiting for list', 'follow up') && box('.dg-card').right <= box('.dg-main').left && Math.abs(box('.dg-card').top - box('.dg-main').top) < 4, `${Math.round(box('.dg-card').right)} ${Math.round(box('.dg-main').left)}`);
+  check('nobody told yet: "Not told yet", steps 1 and 2 still numbers, the follow-up has its day at 9:00', !$('#sheet [data-dg-untold]').hidden && $('#sheet [data-dg-told]').hidden && numOf(1) === '1' && numOf(2) === '2' && stepDone(3) && numOf(3) === '✓' && f.elements.follow_time.value === '09:00' && has('#sheet [data-dg-preview]', 'not told yet', 'follow up'));
+  // Both errors: a send button, and the footer's button, before there is a person or a "told" line.
   window.__opened = null;
-  $('#sheet [data-via=email]').click(); await wait(350);
+  $('#sheet [data-via=email]').click();
+  check('a send button with nobody chosen: "Choose who this is for first", and nothing opens', !$('#sheet [data-dg-send-error]').hidden && has('#sheet [data-dg-send-error]', 'choose who this is for first') && window.__opened === null && $('#sheet [data-dg-told]').hidden);
+  f.requestSubmit();
+  check('the footer button says what is missing: first the person', $('#sheet').open && !$('#sheet [data-dg-error]').hidden && has('#sheet [data-dg-error]', 'choose who this is for first'));
+  f.elements.person.value = 'Jodi Park'; fire(f.elements.person);
+  check('the message is drafted for Jodi, and the buttons name her', f.elements.message.value.startsWith('Hi Jodi,') && f.elements.message.value.includes('Order fittings for Jodi') && has('#sheet [data-via=email]', 'email jodi') && has('#sheet [data-via=text]', 'text jodi') && has('#sheet [data-dg-move]', 'move to jodi’s waiting for'));
+  f.requestSubmit();
+  check('…then that she has not been told', $('#sheet').open && has('#sheet [data-dg-error]', 'how you told jodi') && !T().tasks.find((x) => x.id === 't2').waiting_on);
+  $('#sheet [data-via=email]').click();
+  check('Email without an address asks for it', has('#sheet [data-dg-send-error]', 'add an email for jodi') && window.__opened === null && !$('#sheet [data-contact]').hidden);
+  f.elements.email.value = 'jodi@example.com'; fire(f.elements.email);
+  f.elements.message.value = `${f.elements.message.value}\nBy Friday please.`; fire(f.elements.message);
+  f.elements.person.value = 'Jodi Park'; fire(f.elements.person);
+  check('an edited message is left alone', f.elements.message.value.includes('By Friday please.'));
+  $('#sheet [data-via=email]').click();
+  check('opens your mail app with the message (nothing sent for you)', String(window.__opened).startsWith('mailto:jodi%40example.com?subject=Order%20fittings%20for%20Jodi&body=Hi%20Jodi') && String(window.__opened).includes('By%20Friday'), window.__opened);
+  check('…and stamps how and when: "Told Jodi by Email on" now', !$('#sheet [data-dg-told]').hidden && $('#sheet [data-dg-untold]').hidden && has('#sheet [data-dg-told]', 'told jodi by') && f.elements.told_via.value === 'email' && Math.abs(new Date(f.elements.told_at.value) - Date.now()) < 120000 && $('#sheet [data-dg-send-error]').hidden);
+  check('steps 1 and 2 turn into checks; the preview is her Waiting For row', stepDone(1) && numOf(1) === '✓' && stepDone(2) && numOf(2) === '✓' && has('#sheet [data-dg-preview]', 'jodi park', 'order fittings for jodi', 'asked by email', 'follow up', '9:00'), text('#sheet [data-dg-preview]'));
+  // The told line can be corrected and set back; the preview follows.
+  f.elements.told_via.value = 'phone'; fire(f.elements.told_via, 'change');
+  const ago = new Date(Date.now() - 3 * 86400000); ago.setHours(14, 15, 0, 0);
+  f.elements.told_at.value = toDateTimeInput(ago.toISOString()); fire(f.elements.told_at);
+  check('the channel and the time can be corrected and set back; the preview row follows', has('#sheet [data-dg-preview]', `asked by phone ${short(ago)}`), text('#sheet [data-dg-preview]'));
+  // Follow-up: a chip sets the day, the time field the time.
+  $('#sheet [data-follow-days="2"]').click();
+  f.elements.follow_time.value = '14:30'; fire(f.elements.follow_time);
+  const two = new Date(); two.setDate(two.getDate() + 2);
+  check('a follow-up chip sets the day and the time field the time; the preview shows both', $('#sheet [data-follow-days="2"]').classList.contains('on') && !$('#sheet [data-follow-days="7"]').classList.contains('on') && has('#sheet [data-dg-preview]', 'follow up', short(two), '2:30'), text('#sheet [data-dg-preview]'));
+  f.requestSubmit(); await wait(350);
   const row = T().tasks.find((x) => x.id === 't2');
   const jodi = T().people.find((p) => p.name === 'Jodi Park');
-  const week = new Date(); week.setDate(week.getDate() + 7);
-  check('waiting on Jodi, follow up in a week, delegated now', jodi && jodi.email === 'jodi@example.com' && row.waiting_on === jodi.id && row.delegated_at && new Date(row.follow_up_at).toDateString() === week.toDateString());
-  check('opens your mail app with the message (nothing sent for you)', String(window.__opened).startsWith('mailto:jodi%40example.com?subject=Order%20fittings%20for%20Jodi&body=Hi%20Jodi'), window.__opened);
+  const fu = new Date(row.follow_up_at);
+  check('“Move to Jodi’s Waiting For”: waiting on Jodi, asked three days ago, follow-up in two days at 2:30', !$('#sheet').open && jodi && jodi.email === 'jodi@example.com' && row.waiting_on === jodi.id && Math.abs(new Date(row.delegated_at) - ago) < 60000 && fu.toDateString() === two.toDateString() && fu.getHours() === 14 && fu.getMinutes() === 30, `${row.delegated_at} ${row.follow_up_at}`);
+  const ask = T().task_contacts.find((c) => c.task_id === 't2');
+  check('the ask is in the contact log: by phone, at the time given', T().task_contacts.length === 1 && ask.kind === 'ask' && ask.via === 'phone' && ask.person_id === jodi.id && Math.abs(new Date(ask.at) - ago) < 60000);
+  await go('#waiting');
+  check('Waiting For row: how and when asked, and the follow-up day and time', has('.wait-row[data-task="t2"]', `asked by phone ${short(ago)}`, 'follow up', short(two), '2:30 pm'), text('.wait-row[data-task="t2"]'));
   check('stays in its project but isn’t a next action', row.project_id === 'p1' && !isAvailable(db.tasks.find((x) => x.id === 't2')));
   await go('#project/p1');
   check('row shows ⏳ Jodi Park · follow up', has(undefined, '⏳ jodi park · follow up'));
@@ -3331,8 +3369,42 @@ async function delegation(check) {
   check('Forecast Today lists it under Follow up', has(undefined, 'follow up · 1', 'order fittings for jodi'));
   await go('#waiting');
   window.__opened = null;
-  $('[data-gtd="nudge"]').click(); await wait(100);
+  $('[data-gtd="nudge"]').click(); await wait(300);
   check('Nudge drafts a check-in in your mail app', String(window.__opened).includes('Following%20up') && String(window.__opened).includes('just%20checking%20in'), window.__opened);
+  const nd = T().task_contacts.find((c) => c.kind === 'nudge');
+  check('…and logs the nudge: how and when, on the row, with Undo and Edit', nd && nd.task_id === 't2' && nd.person_id === jodi.id && nd.via === 'email' && Math.abs(new Date(nd.at) - Date.now()) < 60000 && has('.wait-row[data-task="t2"]', 'asked by phone', 'nudged by email') && has('#toast', 'nudged jodi by email', 'undo', 'edit') && Math.abs(new Date(T().tasks.find((x) => x.id === 't2').delegated_at) - ago) < 60000, text('.wait-row[data-task="t2"]'));
+  // The card lists its contacts, newest first; a line opens to be corrected, back-dated or taken out.
+  const followWas = T().tasks.find((x) => x.id === 't2').follow_up_at;
+  openEditor(db.tasks.find((x) => x.id === 't2')); await wait(80);
+  const lines = () => $$('#sheet [data-contact-log="t2"] .ct-item').map((el) => el.textContent.toLowerCase());
+  check('the card lists its contacts, newest first', lines().length === 2 && lines()[0].includes('nudged jodi by email') && lines()[1].includes('asked jodi by phone'), lines().join(' | '));
+  $('#sheet [data-contact-edit]').click(); await wait(60);
+  check('a line opens over the editor, to be corrected', $('#sheet2').open && $('#sheet').open && $('#sheet2 form').elements.via.value === 'email' && has('#sheet2', 'nudged jodi'));
+  $('#sheet2 form').elements.via.value = 'text'; $('#sheet2 form').requestSubmit(); await wait(300);
+  check('corrected: the log redraws where it stands', T().task_contacts.find((c) => c.id === nd.id).via === 'text' && lines()[0].includes('nudged jodi by text') && $('#sheet').open && !$('#sheet2').open, lines().join(' | '));
+  $$('#sheet [data-contact-edit]').pop().click(); await wait(60);
+  const earlier = new Date(Date.now() - 5 * 86400000); earlier.setHours(10, 0, 0, 0);
+  $('#sheet2 form').elements.at.value = toDateTimeInput(earlier.toISOString()); $('#sheet2 form').requestSubmit(); await wait(300);
+  check('an ask set back moves the card’s “asked” time with it', Math.abs(new Date(T().tasks.find((x) => x.id === 't2').delegated_at) - earlier) < 60000 && Math.abs(new Date(db.tasks.find((x) => x.id === 't2').delegated_at) - earlier) < 60000, T().tasks.find((x) => x.id === 't2').delegated_at);
+  $$('#sheet [data-contact-edit]').pop().click(); await wait(60);
+  const ahead = new Date(Date.now() + 86400000);
+  $('#sheet2 form').elements.at.value = toDateTimeInput(ahead.toISOString()); $('#sheet2 form').requestSubmit(); await wait(100);
+  check('a time still to come is refused', $('#sheet2').open && has('#sheet2 [data-ct-error]', 'still to come'));
+  $('#sheet2 [data-cancel]').click(); await wait(60);
+  $('#sheet [data-log-nudge]').click(); await wait(60);
+  $('#sheet2 form').elements.via.value = 'in_person'; $('#sheet2 form').elements.note.value = 'At the site'; $('#sheet2 form').requestSubmit(); await wait(300);
+  check('“Log a nudge…” adds one with its channel, time and note', T().task_contacts.filter((c) => c.kind === 'nudge').length === 2 && lines().length === 3 && lines()[0].includes('nudged jodi in person') && lines()[0].includes('at the site'), lines().join(' | '));
+  $('#sheet [data-contact-edit]').click(); await wait(60);
+  $('#sheet2 [data-ct-remove]').click(); await wait(300);
+  const gone = T().task_contacts.find((c) => c.note === 'At the site');
+  check('Remove takes a line out of the log: archived, never deleted', gone && gone.archived_at && lines().length === 2 && T().task_contacts.length === 3 && has('#toast', 'taken out of the log', 'undo'));
+  let kept = false; try { const r = await window.sb.from('task_contacts').delete().eq('id', gone.id); kept = !!r.error; } catch { kept = true; }
+  check('contacts can’t be deleted', kept && T().task_contacts.length === 3);
+  let foreign = false; try { const r = await window.sb.from('task_contacts').insert({ task_id: 't2', person_id: 'nobody', kind: 'ask', via: 'email' }).select(); foreign = !!r.error; } catch { foreign = true; }
+  check('a contact needs a card and a person of your own', foreign && T().task_contacts.length === 3);
+  $('#editor').requestSubmit(); await wait(300);
+  check('saving the card keeps the follow-up’s time', T().tasks.find((x) => x.id === 't2').follow_up_at === followWas && T().tasks.find((x) => x.id === 't2').waiting_on === jodi.id, T().tasks.find((x) => x.id === 't2').follow_up_at);
+  await go('#waiting');
   $$('[data-gtd="snooze"]').find((b) => b.dataset.id === 't2').click(); await wait(250);
   check('+3d snoozes the follow-up', new Date(T().tasks.find((x) => x.id === 't2').follow_up_at) > new Date());
   $$('[data-gtd="take-back"]').find((b) => b.dataset.id === 't2').click(); await wait(250);
@@ -3352,7 +3424,6 @@ async function delegation(check) {
   check('Forecast shows Jodi’s agenda under “1:1 with Jodi”', has('.cal-list', '1:1 with jodi', 'jodi park: budget for fixtures'), text('.cal-list'));
   window.__calendarFetch = undefined;
   // Editor: the Waiting on row saves and defaults the follow-up to a week.
-  const { openEditor } = await import('/js/editors/task.js');
   openEditor(db.tasks.find((x) => x.id === 't9'));
   await wait(80);
   const ef = $('#editor');
@@ -3363,6 +3434,40 @@ async function delegation(check) {
   check('editor saves waiting_on + follow_up_at', t9.waiting_on === hiro.id && t9.follow_up_at);
   let blocked = false; try { const r = await window.sb.from('people').delete().eq('id', hiro.id); blocked = !!r.error; } catch { blocked = true; }
   check('people can’t be deleted', blocked);
+  // Narrow (a phone): the panes stack, with the card folded to its title at the top. A known person is a chip.
+  $('#sheet').style.maxWidth = '390px';
+  openDelegate(db.tasks.find((x) => x.id === 't1')); await wait(80);
+  check('narrow: the panes stack, the card folded at the top', !$('#sheet .dg-card').open && box('.dg-card').bottom <= box('.dg-main').top && Math.abs(box('.dg-card').left - box('.dg-main').left) < 2 && has('#sheet .dg-card', 'call gvec about utilities'), `${Math.round(box('.dg-card').bottom)} ${Math.round(box('.dg-main').top)}`);
+  window.__opened = null;
+  $('#sheet [data-pick-person="Jodi Park"]').click();
+  $('#sheet [data-via=text]').click();
+  check('a chip picks the person; Text without a number asks for one', $('#sheet [data-pick-person="Jodi Park"]').classList.contains('on') && has('#sheet [data-dg-send-error]', 'add a phone number for jodi') && window.__opened === null && $('#sheet [data-dg-email]').hidden && !$('#sheet [data-dg-phone]').hidden);
+  $('#sheet [data-via=in_person]').click();
+  check('“I already told them” stamps In person, now, and opens nothing', $('#sheet form').elements.told_via.value === 'in_person' && window.__opened === null && has('#sheet [data-dg-preview]', 'asked in person') && stepDone(1));
+  $('#sheet [data-cancel]').click(); await wait(60);
+  $('#sheet').style.maxWidth = '';
+  check('Cancel leaves the card alone', !T().tasks.find((x) => x.id === 't1').waiting_on && !T().task_contacts.some((c) => c.task_id === 't1'));
+  // Ways in: an Inbox row's own button, and the panel's.
+  await go('#inbox');
+  check('every open Inbox item has a Delegate button', $$('#view li.row').length > 0 && $$('#view li.row').every((li) => !!$('[data-gtd="delegate"]', li)));
+  const inboxId = $('#view li.row').dataset.task;
+  $('#view li.row [data-gtd="delegate"]').click(); await wait(80);
+  check('the Inbox row’s button opens the dialog for that item, and nothing else', $('#sheet').open && has('#sheet .dg-card', db.tasks.find((x) => x.id === inboxId).title) && !$('#inspector form'));
+  $('#sheet [data-cancel]').click(); await wait(60);
+  window.__forceSheet = false; window.__forceWide = true;
+  await go('#project/p1');
+  $('[data-task="t1"] .row-title').click(); await wait(150);
+  check('the panel has a Delegate button at the top for an open card', !!$('#inspector .inspector-head [data-delegate-task]') && has('#inspector .inspector-head', 'delegate'));
+  $('#inspector .inspector-head [data-delegate-task]').click(); await wait(150);
+  check('…which opens the same dialog', $('#sheet').open && has('#sheet .dg-card', 'call gvec about utilities') && $$('#sheet [data-dg-step]').length === 3);
+  $('#sheet [data-pick-person="Jodi Park"]').click();
+  $('#sheet [data-via=in_person]').click();
+  $('#sheet form').requestSubmit(); await wait(450);
+  const t1 = T().tasks.find((x) => x.id === 't1');
+  check('delegated from the panel: the card waits on Jodi and the panel shows it (no stale save)', t1.waiting_on === jodi.id && $('#inspector form').elements.waiting_on.value === jodi.id && has('#inspector [data-contact-log="t1"]', 'asked jodi in person'), `${t1.waiting_on} ${$('#inspector form').elements.waiting_on.value}`);
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  (await import('/js/state.js')).app.selected = null;
+  window.__forceSheet = true; window.__forceWide = false;
 }
 
 // Energy: set it, see it, filter by it.

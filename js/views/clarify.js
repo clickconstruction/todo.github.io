@@ -13,7 +13,7 @@ import { saveTask, setLinks, convertToProject, capture, afterTaskWrite } from '.
 import { titleHtml } from '../rows.js';
 import { tagPickerHtml, wireTagPicker } from '../editors/tagPicker.js';
 import { attachmentsFor, signedUrl } from '../editors/attachField.js';
-import { ENERGY, isTickled, returnedFromTickler, suggestFor, makeSomeday, fileToReference, topics, saveReference, dayKey, somedayCategories, delegate, tickle } from '../gtd.js';
+import { ENERGY, isTickled, returnedFromTickler, suggestFor, makeSomeday, fileToReference, topics, saveReference, dayKey, somedayCategories, delegate, tickle, archiveContact } from '../gtd.js';
 import { openDelegate, openTickle } from '../editors/gtd.js';
 import { openReview } from './weekly.js';
 import { isWeak } from '../gain.js';
@@ -550,7 +550,7 @@ export async function clarifyAction(action) {
       syncRow('tasks', t, row);
       return record(snap, 'now');
     }
-    case 'delegate': return openDelegate(t, { onDone: () => record(snap, 'delegate') });
+    case 'delegate': return openDelegate(t, { onDone: (p, contact) => record(snap, 'delegate', contact ? () => archiveContact(contact) : null) });
     case 'tickler': return openTickle(t, { onDone: () => record(snap, 'tickler') });
     case 'someday': s.mode = 'someday'; break;
     case 'slipbox': s.mode = 'slipbox'; break;

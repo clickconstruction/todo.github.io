@@ -1,74 +1,233 @@
-// Sheets for the GTD practices: Delegate (waiting on someone, with a message you send yourself),
+// Sheets for the GTD practices: Delegate (two panes: the card, and three steps: tell them, their Waiting
+// For line, the follow-up; the message is one you send yourself),
 // Tickle ("remind me on…"), Person and Reference item. Handlers are set on each sheet's own form,
 // so nothing leaks onto the shared #sheet.
 import { db, app, $, esc, byId, openSheet, toast, tagLabel, sortedTags } from '../state.js';
 import { waitingTagFor, renamePersonTag } from '../gtd.js';
-import { startOfToday, addDays, addMonths } from '../dates.js';
-import { livePeople, personNamed, savePerson, delegate, draftMessage, messageLink, tickle, tickleNew, dayKey, topics, saveReference, initials, liveGroups, projectsOf, putOnProject, takeOffProject } from '../gtd.js';
+import { startOfToday, addDays, addMonths, toDateTimeInput } from '../dates.js';
+import { livePeople, personNamed, savePerson, delegate, draftMessage, messageLink, openLink, waitingLine, VIA, logContact, saveContact, archiveContact, contactsFor, tickle, tickleNew, dayKey, topics, saveReference, initials, liveGroups, projectsOf, putOnProject, takeOffProject } from '../gtd.js';
 import { attachFieldHtml, wireAttachField, uploadFiles } from './attachField.js';
 
-// Opening mail/messages (tests capture the link instead).
-export const openLink = (url) => (window.__openLink ? window.__openLink(url) : (location.href = url));
+export { openLink }; // opening mail/messages lives in js/gtd.js (tests capture the link instead)
 const fmtLong = (d) => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 const peopleList = () => `<datalist id="people-list">${livePeople().map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
 
 // ---------- Delegate ----------
-const FOLLOW = [['2', '2 days'], ['7', '1 week'], ['14', '2 weeks']];
+// Two panes (stacked when the dialog is narrow, the card folded): the card on the left to read while writing the ask, and
+// three numbered steps on the right whose number turns into a check when the step is satisfied.
+//   1 Tell them: who, the message, and a send button. Email and Text open your own app (nothing is sent
+//     for you) and stamp how and when; "I already told them" stamps In person, now. The line under them,
+//     "Told Jodi by [Email] on [date and time]", can be corrected and set to an earlier time.
+//   2 Their Waiting For list: the row as it will read there (waitingLine, the same words the list uses).
+//   3 Follow up: a day and a time; the default number of days is Settings' waiting_followup_days.
+// The footer's one button moves the card. It needs a person and a "told" line, and says which is missing.
+const FOLLOW = [[2, '2 days'], [7, '1 week'], [14, '2 weeks']];
+const firstOf = (name) => String(name || '').trim().split(/\s+/)[0] || '';
 export function openDelegate(t, { person = null, onDone = () => {} } = {}) {
-  const recent = livePeople().slice(0, 6);
-  const sheet = openSheet(`<form method="dialog" class="gtd-sheet delegate-form">
-    <h2>Delegate</h2>
-    <p class="gtd-item">${esc(t.title)}</p>
-    <label>To<input type="text" name="person" list="people-list" value="${esc(person ? person.name : '')}" placeholder="Name" autocomplete="off" required>${peopleList()}</label>
-    ${recent.length ? `<div class="chip-row" role="group" aria-label="People">${recent.map((p) => `<button type="button" class="chip-btn" data-pick-person="${esc(p.name)}"><span class="av">${esc(initials(p.name))}</span>${esc(p.name)}</button>`).join('')}</div>` : ''}
-    <div class="grid2 contact-fields" data-contact><label>Email<input type="email" name="email" autocomplete="off" placeholder="optional"></label><label>Phone<input type="tel" name="phone" autocomplete="off" placeholder="optional"></label></div>
-    <div class="field"><span class="field-label">Follow up</span><div class="segmented" role="radiogroup" aria-label="Follow up">
-      ${FOLLOW.map(([v, l]) => `<label><input type="radio" name="follow" value="${v}" ${v === '7' ? 'checked' : ''}><span>${l}</span></label>`).join('')}
-      <label><input type="radio" name="follow" value="date"><span>Pick date</span></label></div>
-      <input type="date" name="follow_date" hidden aria-label="Follow-up date"></div>
-    <label>Message <span class="hint">opens your mail or messages app; nothing is sent for you</span><textarea name="message" rows="4"></textarea></label>
-    <div class="actions"><button type="submit" class="btn" value="track" data-via="track">I asked in person</button>
-      <div class="right"><button type="submit" class="btn" data-via="text" hidden>Text</button><button type="submit" class="btn primary" data-via="email">Email · move to Waiting For</button></div></div>
-  </form>`);
+  const current = person || (t.waiting_on && byId(db.people || [], t.waiting_on)) || null;
+  const chips = [...new Set([current, ...livePeople()].filter(Boolean))].slice(0, 8);
+  const project = t.project_id && byId(db.projects, t.project_id);
+  const days = (app.settings || {}).waiting_followup_days || 7;
+  const added = t.created_at ? new Date(t.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const sheet = openSheet(`<form method="dialog" class="gtd-sheet delegate-form dg-form" novalidate><div class="dg">
+    <details class="dg-card">
+      <summary><span class="dg-eyebrow">Delegating</span><b class="dg-card-title">${esc(t.title)}</b></summary>
+      <div class="dg-card-body">
+        ${added ? `<p class="dg-fact"><span>Added</span>${esc(added)}</p>` : ''}
+        ${t.gain ? `<p class="dg-fact dg-gain"><span>Gain</span>→ ${esc(t.gain)}</p>` : ''}
+        <div class="dg-fact"><span>Notes</span>${t.notes ? `<div class="dg-notes">${esc(t.notes)}</div>` : '<i class="hint">none</i>'}</div>
+        <p class="dg-fact"><span>Project</span>${project ? `🗂 ${esc(project.name)}` : `<i class="hint">${t.in_inbox ? 'none yet (Inbox)' : 'none'}</i>`}</p>
+        <button type="button" class="btn small" data-dg-edit>Edit details</button>
+      </div>
+    </details>
+    <div class="dg-main">
+      <h2>Delegate</h2>
+      <section class="dg-step" data-dg-step="1">
+        <h3><span class="dg-num" data-dg-num>1</span><span>Tell them <span class="hint">who is taking this, and how did you ask?</span></span></h3>
+        ${chips.length ? `<div class="chip-row" role="group" aria-label="People">${chips.map((p) => `<button type="button" class="chip-btn" data-pick-person="${esc(p.name)}" aria-pressed="false"><span class="av">${esc(initials(p.name))}</span>${esc(p.name)}</button>`).join('')}</div>` : ''}
+        <label class="dg-else">${chips.length ? 'Someone else' : 'Who'}<input type="text" name="person" list="people-list" placeholder="Name" autocomplete="off" maxlength="100">${peopleList()}</label>
+        <div class="grid2 contact-fields" data-contact hidden><label data-dg-email>Email<input type="email" name="email" autocomplete="off" placeholder="optional"></label><label data-dg-phone>Phone<input type="tel" name="phone" autocomplete="off" placeholder="optional"></label></div>
+        <label>Message <span class="hint">opens your mail or messages app; nothing is sent for you</span><textarea name="message" rows="4"></textarea></label>
+        <div class="dg-send"><button type="button" class="btn" data-via="email">Email</button><button type="button" class="btn" data-via="text">Text</button><button type="button" class="btn" data-via="in_person">I already told them</button></div>
+        <p class="dg-error" data-dg-send-error role="alert" hidden></p>
+        <p class="dg-untold hint" data-dg-untold>Not told yet</p>
+        <div class="dg-told" data-dg-told hidden><span>Told <b data-dg-told-name></b> by</span>
+          <select name="told_via" aria-label="How you told them">${VIA.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select><span>on</span>
+          <input type="datetime-local" name="told_at" aria-label="When you told them"></div>
+      </section>
+      <section class="dg-step" data-dg-step="2">
+        <h3><span class="dg-num" data-dg-num>2</span><span>Their Waiting For list <span class="hint">how this card will read there</span></span></h3>
+        <div class="dg-preview" data-dg-preview aria-live="polite"></div>
+      </section>
+      <section class="dg-step" data-dg-step="3">
+        <h3><span class="dg-num" data-dg-num>3</span><span>Follow up <span class="hint">when should this come back to you if you have heard nothing?</span></span></h3>
+        <div class="chip-row" role="group" aria-label="Follow up in">${FOLLOW.map(([d, l]) => `<button type="button" class="chip-btn" data-follow-days="${d}" aria-pressed="false">${l}</button>`).join('')}</div>
+        <div class="grid2 dg-when"><label>Day<input type="date" name="follow_date" value="${dayKey(addDays(startOfToday(), days))}" min="${dayKey(startOfToday())}"></label><label>Time<input type="time" name="follow_time" value="09:00"></label></div>
+      </section>
+      <div class="dg-foot"><p class="dg-error" data-dg-error role="alert" hidden></p>
+        <div class="actions"><div class="right"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary" data-dg-move>Move to Waiting For</button></div></div></div>
+    </div>
+  </div></form>`);
+  sheet.classList.add('wide');
   const form = $('form', sheet);
+  const el = form.elements;
+  const q = (sel) => $(sel, form);
   const byName = (n) => livePeople().find((p) => p.name.toLowerCase() === String(n || '').trim().toLowerCase());
-  let edited = false;
-  const refresh = () => {
-    const p = byName(form.elements.person.value);
-    const email = (p && p.email) || form.elements.email.value.trim();
-    const phone = (p && p.phone) || form.elements.phone.value.trim();
-    $('[data-contact]', form).hidden = !!(p && (p.email || p.phone));
-    $('[data-via=email]', form).hidden = !email;
-    $('[data-via=text]', form).hidden = !phone;
-    $('[data-via=track]', form).classList.toggle('primary', !email && !phone);
-    const name = (p ? p.name : form.elements.person.value.trim()).split(/\s+/)[0];
-    $('[data-via=email]', form).textContent = `Email${name ? ` ${name}` : ''} · move to Waiting For`;
-    if (!edited) form.elements.message.value = draftMessage(p || { name: form.elements.person.value }, t);
-    form.querySelectorAll('[data-pick-person]').forEach((b) => b.classList.toggle('on', b.dataset.pickPerson === (p && p.name)));
+  let picked = current ? current.name : ''; // a chip; typing a name lets go of it
+  let edited = false; // the message, once typed in, is left alone
+  let told = null; // { via, at: Date } once a send button has been pressed
+  // Who it is for, and how to reach them: the person's own address, else what was typed here.
+  const who = () => {
+    const name = (picked || el.person.value).trim();
+    const p = byName(name);
+    return { name: p ? p.name : name, p, first: firstOf(p ? p.name : name), email: (p && p.email) || el.email.value.trim(), phone: (p && p.phone) || el.phone.value.trim() };
   };
-  form.elements.message.addEventListener('input', () => { edited = true; });
-  form.addEventListener('input', (e) => { if (e.target.name !== 'message') refresh(); });
-  form.addEventListener('change', () => { form.elements.follow_date.hidden = form.elements.follow.value !== 'date'; });
-  form.addEventListener('click', (e) => { const b = e.target.closest('[data-pick-person]'); if (b) { form.elements.person.value = b.dataset.pickPerson; refresh(); } });
-  let via = 'email';
-  form.querySelectorAll('[data-via]').forEach((b) => { b.onclick = () => { via = b.dataset.via; }; });
-  form.onsubmit = async (e) => {
+  const followAt = () => { const d = el.follow_date.value ? new Date(`${el.follow_date.value}T${el.follow_time.value || '09:00'}`) : null; return d && !Number.isNaN(d.getTime()) ? d : null; };
+  const say = (box, msg, focus) => { box.textContent = msg; box.hidden = false; if (focus) focus.focus(); };
+  const refresh = () => {
+    const w = who();
+    form.querySelectorAll('[data-pick-person]').forEach((b) => { const on = !!w.p && b.dataset.pickPerson === w.p.name; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    // Ask only for the address they don't have yet, once there is a name.
+    q('[data-dg-email]').hidden = !!(w.p && w.p.email);
+    q('[data-dg-phone]').hidden = !!(w.p && w.p.phone);
+    q('[data-contact]').hidden = !w.name || (q('[data-dg-email]').hidden && q('[data-dg-phone]').hidden);
+    q('[data-via=email]').textContent = `Email${w.first ? ` ${w.first}` : ''}`;
+    q('[data-via=text]').textContent = `Text${w.first ? ` ${w.first}` : ''}`;
+    if (!edited) el.message.value = draftMessage({ name: w.name }, t);
+    q('[data-dg-untold]').hidden = !!told;
+    q('[data-dg-told]').hidden = !told;
+    q('[data-dg-told-name]').textContent = w.first || 'them';
+    const follow = followAt();
+    const dayOf = follow ? dayKey(follow) : '';
+    form.querySelectorAll('[data-follow-days]').forEach((b) => { const on = dayOf === dayKey(addDays(startOfToday(), Number(b.dataset.followDays))); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    // The row as Waiting For will show it, under their name.
+    const row = { ...t, waiting_on: (w.p && w.p.id) || 'new', delegated_at: told ? told.at.toISOString() : null, follow_up_at: follow ? follow.toISOString() : null };
+    q('[data-dg-preview]').innerHTML = `<div class="dg-pv-head"><span class="av" aria-hidden="true">${esc(initials(w.name || '?'))}</span>${esc(w.name || 'Someone')}</div>
+      <div class="dg-pv-row"><span class="dg-pv-check" aria-hidden="true"></span><div class="row-main"><div class="row-title">${esc(t.title)}</div><div class="row-meta">${waitingLine(row, { ask: told ? { via: el.told_via.value, at: told.at.toISOString() } : null, nudge: null, untold: true })}</div></div></div>`;
+    const ok = { 1: !!w.name && !!told, 2: !!w.name && !!told && !!follow, 3: !!follow };
+    form.querySelectorAll('[data-dg-step]').forEach((sec) => { const n = sec.dataset.dgStep; const num = $('[data-dg-num]', sec); sec.classList.toggle('done', ok[n]); num.textContent = ok[n] ? '✓' : n; num.setAttribute('aria-label', ok[n] ? `Step ${n}, done` : `Step ${n}`); });
+    q('[data-dg-move]').textContent = w.first ? `Move to ${w.first}’s Waiting For` : 'Move to Waiting For';
+  };
+  // A send button: Email and Text open your own app with the message; all three stamp how and when.
+  const send = (via) => {
+    const w = who();
+    const box = q('[data-dg-send-error]');
+    box.hidden = true;
+    if (!w.name) return say(box, 'Choose who this is for first', el.person);
+    if (via === 'email' && !w.email) return say(box, `Add an email for ${w.first} first`, el.email);
+    if (via === 'text' && !w.phone) return say(box, `Add a phone number for ${w.first} first`, el.phone);
+    if (via !== 'in_person') { const link = messageLink({ name: w.name, email: w.email, phone: w.phone }, t, { via, body: el.message.value }); if (link) openLink(link); }
+    told = { via, at: new Date() };
+    el.told_via.value = via;
+    el.told_at.value = toDateTimeInput(told.at.toISOString());
+    el.told_at.max = toDateTimeInput(new Date(Date.now() + 60000).toISOString());
+    q('[data-dg-error]').hidden = true;
+    return refresh();
+  };
+  el.message.addEventListener('input', () => { edited = true; });
+  form.addEventListener('input', (e) => {
+    if (e.target === el.message) return;
+    if (e.target === el.person) picked = '';
+    if (e.target === el.told_at && told) { const d = new Date(el.told_at.value); if (!Number.isNaN(d.getTime())) told.at = d > new Date() ? new Date() : d; }
+    if (e.target === el.told_via && told) told.via = el.told_via.value;
+    refresh();
+  });
+  form.addEventListener('change', (e) => { if (e.target === el.told_via && told) { told.via = el.told_via.value; refresh(); } });
+  form.addEventListener('click', (e) => {
+    const c = (sel) => e.target.closest(sel);
+    const chip = c('[data-pick-person]');
+    if (chip) { picked = chip.dataset.pickPerson; el.person.value = ''; q('[data-dg-send-error]').hidden = true; q('[data-dg-error]').hidden = true; return refresh(); }
+    const via = c('[data-via]');
+    if (via) return send(via.dataset.via);
+    const fd = c('[data-follow-days]');
+    if (fd) { el.follow_date.value = dayKey(addDays(startOfToday(), Number(fd.dataset.followDays))); return refresh(); }
+    if (c('[data-cancel]')) return sheet.close();
+    if (c('[data-dg-edit]')) { sheet.close(); if (app.openTask) app.openTask(t.id); }
+    return undefined;
+  });
+  // A plain handler (never async): the native submit is stopped at once, and the save starts without a wait.
+  form.onsubmit = (e) => {
     e.preventDefault();
-    const name = form.elements.person.value.trim();
-    if (!name) return;
-    if (form.elements.follow.value === 'date' && !form.elements.follow_date.value) { form.elements.follow_date.focus(); return; }
+    const w = who();
+    const box = q('[data-dg-error]');
+    box.hidden = true;
+    if (!w.name) return say(box, 'Choose who this is for first', el.person);
+    if (!told) return say(box, `Say how you told ${w.first} first: press Email, Text or “I already told them”`);
+    const follow = followAt();
+    if (!follow) return say(box, 'Pick a day to follow up', el.follow_date);
+    const how = { via: told.via, at: told.at.toISOString() };
+    const extra = { email: el.email.value.trim() || null, phone: el.phone.value.trim() || null };
     sheet.close();
-    const p = await personNamed(name, { email: form.elements.email.value.trim() || null, phone: form.elements.phone.value.trim() || null });
-    const follow = form.elements.follow.value;
-    await delegate(byId(db.tasks, t.id) || t, p, follow === 'date' ? { followUpKey: form.elements.follow_date.value } : { followUpDays: Number(follow) });
-    const link = via === 'track' ? null : messageLink(p, t, { via, body: form.elements.message.value });
-    if (link) openLink(link);
-    toast(`Waiting on ${p.name}`);
-    onDone(p);
+    // Opened from the panel, the focus goes back into it, and a panel with focus keeps its old fields
+    // (it would save "waiting on nobody" over this): let go, so the next draw shows the card as it is now.
+    const panel = document.getElementById('inspector');
+    if (panel && panel.contains(document.activeElement)) document.activeElement.blur();
+    (async () => {
+      const p = await personNamed(w.name, extra);
+      const contact = await delegate(byId(db.tasks, t.id) || t, p, { followUpAt: follow, via: how.via, at: how.at });
+      toast(`Waiting on ${p.name}`);
+      onDone(p, contact);
+    })();
+    return undefined;
   };
   refresh();
   sheet.showModal();
-  if (!person) form.elements.person.focus();
+  // Side by side when the dialog itself is wide enough (the same 760px as the styles' container query);
+  // stacked, the card is folded to its title so the steps come first.
+  q('.dg-card').open = q('.dg').clientWidth >= 760;
+  if (!current && (!chips.length || !matchMedia('(pointer: coarse)').matches)) el.person.focus();
+}
+
+// One line of a card's contact log: log a nudge (no contact given), or correct one (how, when, a note) or
+// take it out (archived, never deleted). On #sheet2, so it can sit over the editor.
+export function openContact(t, c = null) {
+  const person = byId(db.people || [], c ? c.person_id : t.waiting_on);
+  if (!person) return;
+  const first = firstOf(person.name);
+  const last = contactsFor(t.id).find((x) => x.person_id === person.id);
+  const via = c ? c.via : last ? last.via : 'in_person';
+  const now = () => toDateTimeInput(new Date(Date.now() + 60000).toISOString());
+  const dlg = $('#sheet2');
+  dlg.innerHTML = `<form method="dialog" class="gtd-sheet contact-form" novalidate>
+    <h2>${c ? `${c.kind === 'nudge' ? 'Nudged' : 'Asked'} ${esc(first)}` : `Log a nudge to ${esc(first)}`}</h2>
+    <p class="gtd-item">${esc(t.title)}</p>
+    <div class="grid2"><label>How<select name="via">${VIA.map(([v, l]) => `<option value="${v}" ${v === via ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>When<input type="datetime-local" name="at" value="${toDateTimeInput(c ? c.at : new Date().toISOString())}" max="${now()}"></label></div>
+    <label>Note <span class="hint">optional</span><input type="text" name="note" maxlength="500" autocomplete="off" value="${esc(c ? c.note || '' : '')}"></label>
+    <p class="dg-error" data-ct-error role="alert" hidden></p>
+    <div class="actions">${c ? '<button type="button" class="btn danger" data-ct-remove title="Takes it out of the log; it is archived, not deleted">Remove</button>' : ''}
+      <div class="right"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">${c ? 'Save' : 'Log it'}</button></div></div>
+  </form>`;
+  const form = $('form', dlg);
+  const el = form.elements;
+  const shown = el.at.value;
+  $('[data-cancel]', form).onclick = () => dlg.close();
+  const rm = $('[data-ct-remove]', form);
+  if (rm) rm.onclick = () => {
+    dlg.close();
+    (async () => {
+      await archiveContact(c);
+      app.render();
+      toast('Taken out of the log', [{ label: 'Undo', run: async () => { await archiveContact(c, false); app.render(); } }]);
+    })();
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    // The field holds minutes; left as it was, the time stays exact (now, or the line's own), so a nudge
+    // logged this minute still sorts after one made seconds ago.
+    const at = el.at.value === shown ? (c ? new Date(c.at) : new Date()) : new Date(el.at.value);
+    const box = $('[data-ct-error]', form);
+    if (Number.isNaN(at.getTime())) { box.textContent = 'Pick when'; box.hidden = false; el.at.focus(); return; }
+    if (at > new Date(Date.now() + 60000)) { box.textContent = 'That is still to come; pick now or earlier'; box.hidden = false; el.at.focus(); return; }
+    const data = { via: el.via.value, at: at.toISOString(), note: el.note.value.trim() };
+    dlg.close();
+    (async () => {
+      if (c) await saveContact(c, data); else await logContact(byId(db.tasks, t.id) || t, person, { kind: 'nudge', ...data });
+      app.render();
+      toast(c ? 'Saved' : `Nudge to ${first} logged`);
+    })();
+  };
+  dlg.showModal();
 }
 
 // ---------- Tickle ("remind me on…") ----------

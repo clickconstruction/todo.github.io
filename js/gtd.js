@@ -1,11 +1,11 @@
 // GTD practices beyond projects and contexts: People (Waiting For, Agendas), the Tickler, Reference,
 // Energy, and the helpers Clarify uses. Waiting/agenda availability is the shared rule in
 // js/perspective-engine.js (makeWaiting), used by the app, perspectives and the MCP server.
-import { db, app, sb, run, byId, syncRow, toast, isOpen, tagsFor } from './state.js';
+import { db, app, sb, run, byId, syncRow, toast, isOpen, tagsFor, esc } from './state.js';
 import { waitingRule } from './availability.js';
-import { startOfToday, addDays, isDeferred } from './dates.js';
+import { startOfToday, addDays, isDeferred, fmtDateTime } from './dates.js';
 import { placeFor } from './gain.js';
-import { saveTask, ensureTag, updateTag } from './data.js';
+import { saveTask, ensureTag, updateTag, refreshTasks } from './data.js';
 
 export const ENERGY = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
 export const ENERGY_ICON = { low: '🔋', medium: '⚡', high: '🔥' };
@@ -123,11 +123,105 @@ const undoable = (t, fields, label) => {
   return patchTask(t, fields).then(() => { app.render(); toast(label, [{ label: 'Undo', run: async () => { await patchTask(t, before); app.render(); } }]); });
 };
 
-// Delegate: waiting on a person, follow up on a day; returns a mail/text link to send the request.
-export async function delegate(t, person, { followUpDays = 7, followUpKey = null } = {}) {
-  const follow = followUpKey ? new Date(`${followUpKey}T09:00:00`) : (() => { const d = addDays(startOfToday(), followUpDays); d.setHours(9, 0, 0, 0); return d; })();
-  await patchTask(t, { waiting_on: person.id, delegated_at: new Date().toISOString(), follow_up_at: follow.toISOString(), in_inbox: false, tickler: false, defer_at: t.tickler ? null : t.defer_at });
+// ---------- the contact log (task_contacts) ----------
+// One row each time you tell someone about a card: an `ask` is the handing over, a `nudge` a later check-in,
+// each with how (`via`) and when (`at`). Rows are kept; one made by mistake is archived, never deleted.
+export const VIA = [['email', 'Email'], ['text', 'Text'], ['in_person', 'In person'], ['phone', 'Phone call'], ['chat', 'Chat'], ['task_list', 'Their task list']];
+const VIA_WORDS = { email: 'by email', text: 'by text', in_person: 'in person', phone: 'by phone', chat: 'by chat', task_list: 'on their task list' };
+export const viaWords = (via) => VIA_WORDS[via] || '';
+// A card's contacts, newest first.
+export const contactsFor = (taskId) => (db.contacts || []).filter((c) => c.task_id === taskId && !c.archived_at).sort((a, b) => new Date(b.at) - new Date(a.at));
+// Of the person the card is waiting on now, since it was handed over: the first ask and the latest nudge.
+// (A card can also wait on someone through their "Waiting : Name" tag, so the person comes from waitingPerson.)
+const sinceAsked = (t, kind) => { const who = (waitingPerson(t) || {}).id; return contactsFor(t.id).filter((c) => c.kind === kind && c.person_id === who && (!t.delegated_at || new Date(c.at) >= new Date(t.delegated_at))); };
+export const askOf = (t) => sinceAsked(t, 'ask').pop() || null;
+export const lastNudge = (t) => sinceAsked(t, 'nudge')[0] || null;
+export async function logContact(t, person, { kind = 'ask', via, at = new Date().toISOString(), note = '' } = {}) {
+  const [row] = await run(sb.from('task_contacts').insert({ task_id: t.id, person_id: person.id, kind, via, at, note: String(note || '').slice(0, 500) }).select());
+  (db.contacts = db.contacts || []).push(row);
+  refreshContactLogs(t.id);
+  return row;
+}
+// Correct a contact: how, when, the note. The card is read again, since moving its first ask moves "asked".
+export async function saveContact(c, { via, at, note }) {
+  const [row] = await run(sb.from('task_contacts').update({ via, at, note: String(note || '').slice(0, 500) }).eq('id', c.id).select());
+  db.contacts = (db.contacts || []).map((x) => (x.id === c.id ? row : x));
+  await refreshTasks([c.task_id]);
+  refreshContactLogs(c.task_id);
+  return row;
+}
+// Take a contact out of the log (made by mistake), or put it back. The database moves the card's "asked"
+// time on when its first ask goes, so the card is read again.
+export async function archiveContact(c, archived = true) {
+  const [row] = await run(sb.from('task_contacts').update({ archived_at: archived ? new Date().toISOString() : null }).eq('id', c.id).select());
+  db.contacts = (db.contacts || []).filter((x) => x.id !== c.id);
+  if (!archived) db.contacts.push(row);
+  await refreshTasks([c.task_id]);
+  refreshContactLogs(c.task_id);
+  return row;
+}
+// A card's contact log for its editor and the panel, newest first. Each line opens to be corrected.
+const KIND_WORD = { ask: 'Asked', nudge: 'Nudged' };
+export function contactLogHtml(t) {
+  const list = contactsFor(t.id);
+  const who = t.waiting_on && byId(db.people || [], t.waiting_on);
+  if (!list.length && !who) return '';
+  const open = !t.completed_at && !t.dropped_at;
+  const line = (c) => { const p = byId(db.people || [], c.person_id); return `<li><button type="button" class="ct-item" data-contact-edit="${c.id}" title="Correct how or when"><span class="ct-what"><b>${KIND_WORD[c.kind] || 'Told'}</b> ${esc(p ? p.name.split(/\s+/)[0] : 'someone')} ${viaWords(c.via)}</span><span class="ct-when">${esc(fmtDateTime(c.at))}</span>${c.note ? `<span class="ct-note">${esc(c.note)}</span>` : ''}</button></li>`; };
+  return `<div class="ct-head"><span class="ct-title">Contact log</span>${who && open ? '<button type="button" class="btn small" data-log-nudge>Log a nudge…</button>' : ''}</div>
+    ${list.length ? `<ul class="ct-list">${list.map(line).join('')}</ul>` : `<p class="hint ct-none">Nothing logged yet${who ? ` with ${esc(who.name.split(/\s+/)[0])}` : ''}.</p>`}`;
+}
+// The log redraws where it stands (the panel does not redraw while it has focus).
+export function refreshContactLogs(taskId) {
+  const t = byId(db.tasks, taskId);
+  document.querySelectorAll(`[data-contact-log="${taskId}"]`).forEach((el) => { const html = t ? contactLogHtml(t) : ''; el.innerHTML = html; el.hidden = !html; });
+}
+const shortDay = (iso) => { const d = new Date(iso); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
+// A waiting card's line, as Waiting For shows it and as the Delegate dialog previews it:
+// "asked by text Dec 8 · nudged by email Dec 12 · follow up Tue, Dec 15, 9:00 AM". `ask` null with
+// `untold` reads "not told yet" (the dialog, before a send button is pressed).
+export function waitingLine(t, { ask = askOf(t), nudge = lastNudge(t), untold = false } = {}) {
+  const late = followUpDue(t);
+  const was = late && new Date(t.follow_up_at) < startOfToday();
+  const asked = ask ? `asked ${viaWords(ask.via)} ${esc(shortDay(ask.at))}` : untold ? '<span class="untold">not told yet</span>' : t.delegated_at ? `asked ${t.source === 'email' ? 'by email ' : ''}${esc(shortDay(t.delegated_at))}` : '';
+  const nudged = nudge ? `nudged ${viaWords(nudge.via)} ${esc(shortDay(nudge.at))}` : '';
+  const follow = t.follow_up_at ? `<span class="${late ? 'late' : ''}">follow up ${was ? 'was ' : ''}${esc(fmtDateTime(t.follow_up_at))}</span>` : '';
+  const line = [asked, nudged, follow].filter(Boolean).join(' · ');
+  return line ? `<span class="wait-line">${line}</span>` : ''; // one piece: the meta line is a flex row
+}
+
+// Opening mail/messages (tests capture the link instead).
+export const openLink = (url) => (window.__openLink ? window.__openLink(url) : (location.href = url));
+
+// Delegate: waiting on a person, with a follow-up day and time. `via` and `at` say how and when they were
+// told (logged as an ask); without `via` nothing is logged (a suggestion pressed in Process Inbox, where
+// nobody has been told yet). Asked again of the same person, the first ask stays the card's "asked" time.
+export async function delegate(t, person, { followUpDays = null, followUpKey = null, followUpAt = null, via = null, at = null, note = '' } = {}) {
+  const days = followUpDays ?? ((app.settings || {}).waiting_followup_days || 7);
+  const follow = followUpAt ? new Date(followUpAt) : followUpKey ? new Date(`${followUpKey}T09:00:00`) : (() => { const d = addDays(startOfToday(), days); d.setHours(9, 0, 0, 0); return d; })();
+  const told = at ? new Date(at).toISOString() : new Date().toISOString();
+  const again = t.waiting_on === person.id && t.delegated_at && new Date(t.delegated_at) < new Date(told);
+  await patchTask(t, { waiting_on: person.id, delegated_at: again ? t.delegated_at : told, follow_up_at: follow.toISOString(), in_inbox: false, tickler: false, defer_at: t.tickler ? null : t.defer_at });
+  const contact = via ? await logContact(t, person, { kind: 'ask', via, at: told, note }) : null;
   app.render();
+  return contact;
+}
+// Nudge: the check-in opens in your own mail or messages app (nothing is sent for you) and is logged with
+// its channel and the time. Undo takes the log line back out.
+export async function nudge(t) {
+  const p = waitingPerson(t);
+  const asked = (askOf(t) || {}).via; // the way they were asked, when they can be reached that way
+  const via = p && asked === 'text' && p.phone ? 'text' : p && asked === 'email' && p.email ? 'email' : p && p.email ? 'email' : 'text';
+  const link = p && messageLink(p, t, { nudge: true, via });
+  if (!link) return null;
+  openLink(link);
+  const c = await logContact(t, p, { kind: 'nudge', via });
+  app.render();
+  toast(`Nudged ${p.name.split(/\s+/)[0]} ${viaWords(via)}`, [
+    { label: 'Undo', run: async () => { await archiveContact(c); app.render(); } },
+    { label: 'Edit', run: async () => (await import('./editors/gtd.js')).openContact(t, c) }, // another channel, an earlier time
+  ]);
+  return c;
 }
 export const takeBack = (t) => undoable(t, { waiting_on: null, follow_up_at: null, delegated_at: null }, 'Back on your list');
 export const gotIt = (t) => undoable(t, { completed_at: new Date().toISOString() }, `Got it: “${t.title}”`);

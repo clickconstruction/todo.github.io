@@ -1,18 +1,17 @@
 // Tickler (31 day folders + 12 months), Reference (filing cabinet), Waiting For (by person, with
 // follow-ups) and a person's page (Agenda + what you're waiting on them for).
 import { db, app, sb, run, syncRow, toast, esc, byId, isOpen, visible, taskSort, ask } from '../state.js';
-import { openTickle, openReferenceEditor, archiveReference, openPersonEditor, openLink } from '../editors/gtd.js';
+import { openTickle, openReferenceEditor, archiveReference, openPersonEditor, openDelegate, openContact } from '../editors/gtd.js';
 import { startOfToday, addDays, addMonths, fmtDate } from '../dates.js';
 import { taskList, taskRow } from '../rows.js';
 import { attachmentsFor, attachFieldHtml, wireAttachField } from '../editors/attachField.js';
 import { calendarEvents, liveCalendars, fmtEventTime } from '../calendars.js';
 import {
-  ticklerItems, dayKey, tickleNew, addAgendaItem, messageLink, snooze, takeBack, peopleFromWaitingTags, liveReferences, livePeople, waitingFor, agendaFor, waitingPerson, followUpDue, initials, isWaiting, mentions, archivePeople, savePerson,
+  ticklerItems, dayKey, tickleNew, addAgendaItem, nudge, waitingLine, snooze, takeBack, peopleFromWaitingTags, liveReferences, livePeople, waitingFor, agendaFor, waitingPerson, followUpDue, initials, isWaiting, mentions, archivePeople, savePerson,
   liveGroups, groupOf, savePeopleGroup, archivePeopleGroup, movePeopleGroup, peopleOn, projectsOf, onProject, putOnProject, takeOffProject, setProjectRole, itemsWith, suggestedFor,
 } from '../gtd.js';
 
 const fmtDay = (d) => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-const daysAgo = (iso) => { const n = Math.round((startOfToday() - new Date(new Date(iso).setHours(0, 0, 0, 0))) / 86400000); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
 const avatar = (p) => `<span class="av" aria-hidden="true">${esc(initials(p.name))}</span>`;
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 
@@ -110,11 +109,11 @@ export const waitingBadgeCount = () => db.tasks.filter((t) => followUpDue(t) && 
 export function waitingRow(t) {
   const late = followUpDue(t);
   const p = waitingPerson(t);
-  const bits = [t.follow_up_at ? `<span class="${late ? 'late' : ''}">follow up ${late && new Date(t.follow_up_at) < startOfToday() ? 'was ' : ''}${esc(fmtDate(t.follow_up_at))}</span>` : '', t.delegated_at ? `asked ${esc(daysAgo(t.delegated_at))}${t.source === 'email' ? ' by email 📧' : ''}` : ''].filter(Boolean).join(' · ');
+  const bits = waitingLine(t); // how and when asked, the last nudge, the follow-up day and time
   const reachable = p && (p.email || p.phone);
   return `<li class="row wait-row ${late ? 'late' : ''}" data-task="${t.id}"><button class="check" data-check="${t.id}" aria-label="Got it">✓</button>
     <div class="row-main"><div class="row-title">${esc(t.title)}</div>${bits ? `<div class="row-meta">${bits}</div>` : ''}</div>
-    <span class="row-actions">${reachable ? `<button class="btn small ${late ? 'primary' : ''}" data-gtd="nudge" data-id="${t.id}">Nudge</button>` : ''}
+    <span class="row-actions"><button class="btn small ${late ? 'primary' : ''}" data-gtd="${reachable ? 'nudge' : 'log-nudge'}" data-id="${t.id}" title="${reachable ? 'Opens your mail or messages app, and notes the nudge here' : 'Note that you nudged them: how and when'}">${reachable ? 'Nudge' : 'Log a nudge'}</button>
       <button class="btn small" data-gtd="snooze" data-id="${t.id}" title="Follow up in 3 days">+3d</button>
       <button class="btn small" data-gtd="take-back" data-id="${t.id}" title="Put it back on your own list">Take back</button></span></li>`;
 }
@@ -128,7 +127,7 @@ export function viewWaiting() {
   const agendas = people.map((p) => [p, agendaFor(p).length]).filter(([, n]) => n);
   const waitingTagKids = db.tags.filter((g) => g.parent_id && /^waiting/i.test((byId(db.tags, g.parent_id) || {}).name || '') && !people.some((p) => p.tag_id === g.id));
   return `<div class="view-head"><h1 class="waiting">Waiting For</h1><span>${all.length ? '<a class="btn small" href="#sheets/all" title="A printed page for each person: what they owe you, with boxes to tick and room to write">Print sheets</a> ' : ''}<button class="btn small" data-gtd="new-group" title="A group of people: Crew, Suppliers, Family…">+ Group</button> <button class="btn small" data-gtd="new-person">+ Person</button></span></div>
-    <p class="view-sub">${all.length} open${late ? ` · <b class="late">${late} to follow up</b>` : ''} · delegate from Clarify or any item</p>
+    <p class="view-sub">${all.length} open${late ? ` · <b class="late">${late} to follow up</b>` : ''} · delegate from the Inbox, Process Inbox or any item</p>
     ${[...groups.entries()].map(([pid, list]) => {
       const p = pid && byId(db.people, pid);
       return `<h2 class="section-title person-head">${p ? `<a href="#person/${p.id}">${avatar(p)}${esc(p.name)}</a>` : 'Someone'} · ${list.length}</h2><ul class="list">${list.map(waitingRow).join('')}</ul>`;
@@ -282,7 +281,9 @@ export async function gtdAction(el) {
       break;
     }
     case 'copy-secret': if (r) { try { await navigator.clipboard.writeText(r.secret_value); toast('Copied'); } catch { toast('Couldn’t copy; tap Show and copy it'); } } break;
-    case 'nudge': if (t) { const p = waitingPerson(t); const link = p && messageLink(p, t, { nudge: true, via: p.email ? 'email' : 'text' }); if (link) openLink(link); } break;
+    case 'nudge': if (t) nudge(t); break; // opens your own app and logs the nudge (js/gtd.js)
+    case 'log-nudge': if (t) openContact(t); break;
+    case 'delegate': if (t) openDelegate(t); break;
     case 'snooze': if (t) snooze(t, 3); break;
     case 'take-back': if (t) takeBack(t); break;
     case 'new-person': openPersonEditor(null, { onDone: (p) => { location.hash = `#person/${p.id}`; } }); break;

@@ -4,7 +4,7 @@ import { sb, db, app, $, esc, byId, run, syncRow, toast, openSheet, isOpen, task
 import { parseCapture, dayLabel } from '../capture-grammar.js';
 import { openSearch } from '../select-search.js';
 import { atDefaultTime } from '../dates.js';
-import { fromDateInput, fromDateTimeInput, HOURS, quickDate } from '../dates.js';
+import { fromDateInput, toDateInput, fromDateTimeInput, HOURS, quickDate } from '../dates.js';
 import { dateField, estimateField, dateTimeField, stampsHtml, wireQuickButtons } from '../components.js';
 import { saveTask, capture, setLinks, insertProject, projectNamed } from '../data.js';
 import { tagPickerHtml, wireTagPicker } from './tagPicker.js';
@@ -19,11 +19,11 @@ import { stepsFieldHtml, partOfFieldHtml, wireStepsFields } from './steps.js';
 import { waitsFieldHtml, wireWaitsField } from './waitsField.js';
 import { openBreakdown } from './breakdown.js';
 import { section, prop, propInline, wireProps } from './props.js';
-import { ENERGY, ENERGY_ICON, livePeople } from '../gtd.js';
+import { ENERGY, ENERGY_ICON, livePeople, contactLogHtml } from '../gtd.js';
 import { checklistFieldHtml, wireChecklistField } from '../views/checklists.js';
 import { folderFieldHtml } from '../folders.js';
 import { openSchedule, addToGoogle, addToApple, scheduledLabel } from './schedule.js';
-import { openDelegate, openTickle } from './gtd.js';
+import { openDelegate, openTickle, openContact } from './gtd.js';
 import { gainFieldHtml, wireGainField, offerPlacement } from './gainField.js';
 import { splitGain } from '../gain.js';
 import { dailyFieldHtml, wireDailyField } from '../dailies.js';
@@ -36,7 +36,7 @@ function waitingFieldHtml(t, task) {
     <label>Waiting on <span class="hint">someone else’s move; not your next action</span><select name="waiting_on">${opts(t.waiting_on)}</select></label>
     <div data-follow-box ${t.waiting_on ? '' : 'hidden'}>${dateField('follow_up_at', 'Follow up', t.follow_up_at)}</div>
     <label>Discuss with <span class="hint">on their Agenda</span><select name="agenda_for">${opts(t.agenda_for)}</select></label>
-    ${task && isOpen(task) ? '<button type="button" class="btn small" data-delegate-task>⏳ Delegate with a message…</button>' : ''}
+    ${task && isOpen(task) ? `<button type="button" class="btn small" data-delegate-task>⏳ ${t.waiting_on ? 'Ask again or hand to someone else…' : 'Delegate…'}</button>` : ''}
     ${people.length ? '' : '<p class="hint">People are added when you delegate, or in Waiting For.</p>'}
   </div>`;
 }
@@ -57,6 +57,7 @@ function taskFieldsHtml(t, task, { inspector = false } = {}) {
     </div>
     ${gainFieldHtml(t)}
     ${task && isOpen(task) && onHoldTagFor(task) ? `<p class="hold-note">⏸ Not available: tag <a href="#tag/${onHoldTagFor(task).id}">“${esc(tagLabel(onHoldTagFor(task)))}”</a> is on hold.</p>` : ''}
+    ${task ? `<div class="ct-log" data-contact-log="${task.id}" ${contactLogHtml(task) ? '' : 'hidden'}>${contactLogHtml(task)}</div>` : ''}
     <label class="notes-field"><span class="sr-only">Notes</span><textarea name="notes" placeholder="Notes" rows="2">${esc(t.notes)}</textarea></label>
     ${stepsFieldHtml(task)}
     ${checklistFieldHtml(task)}
@@ -102,6 +103,17 @@ const secondaryButtons = (task) => `
   ${task && isOpen(task) && !task.reading_state ? '<button type="button" class="btn" data-to-reading title="Something to read, watch or listen to: onto Reading &amp; watching (up next)">→ Reading &amp; watching</button>' : ''}
 `;
 
+// The follow-up field is a day; the card's follow-up also has a time (set in the Delegate dialog). The
+// same day keeps the card's own moment, a new day keeps its time of day, and 9:00 is only the default.
+function followUpFrom(value, task) {
+  const was = task && task.follow_up_at ? new Date(task.follow_up_at) : null;
+  if (!value || !was) return fromDateInput(value, 9);
+  if (toDateInput(task.follow_up_at) === value) return task.follow_up_at;
+  const d = new Date(fromDateInput(value, 9));
+  d.setHours(was.getHours(), was.getMinutes(), 0, 0);
+  return d.toISOString();
+}
+
 // Wire behaviour shared by sheet and panel; returns collect() → { fields, tagIds } or null.
 function wireTaskForm(form, t, task, onTagsChange, stepsOpts = {}) {
   wireQuickButtons(form);
@@ -128,8 +140,15 @@ function wireTaskForm(form, t, task, onTagsChange, stepsOpts = {}) {
     const fu = form.elements.follow_up_at; // a week from today unless you pick a day
     if (waitSel.value && !fu.value) { fu.value = quickDate('', '+1w'); fu.dispatchEvent(new Event('change', { bubbles: true })); }
   });
-  const del = $('[data-delegate-task]', form);
-  if (del && task) del.onclick = () => openDelegate(byId(db.tasks, task.id) || task);
+  // Delegate (the panel's head and the Waiting on row): pending edits are saved first, so the dialog shows
+  // the card as it is and its save is not undone by an older copy of the form.
+  if (task) form.querySelectorAll('[data-delegate-task]').forEach((b) => { b.onclick = async () => { if (form.flushSave) await form.flushSave(); openDelegate(cur()); }; });
+  // The contact log: a line opens to be corrected; "Log a nudge…" adds one.
+  if (task) form.addEventListener('click', (e) => {
+    const line = e.target.closest('[data-contact-edit]');
+    if (line) { const c = (db.contacts || []).find((x) => x.id === line.dataset.contactEdit); if (c) openContact(cur(), c); return; }
+    if (e.target.closest('[data-log-nudge]')) openContact(cur());
+  });
   const rl = $('[data-to-reading]', form);
   if (rl && task) rl.onclick = async () => { const d = form.closest('dialog'); if (d) d.close(); const { toReadingList } = await import('../views/reading.js'); await toReadingList(task.id); };
   const tk = $('[data-tickle-task]', form);
@@ -163,7 +182,7 @@ function wireTaskForm(form, t, task, onTagsChange, stepsOpts = {}) {
       ...(form.elements.folder_path ? { folder_path: form.elements.folder_path.value.trim() || null } : {}),
       ...(form.elements.important ? { important: f.get('important') === 'yes' ? true : f.get('important') === 'no' ? false : null } : {}),
       waiting_on: f.get('waiting_on') || null,
-      follow_up_at: f.get('waiting_on') ? fromDateInput(f.get('follow_up_at'), 9) : null,
+      follow_up_at: f.get('waiting_on') ? followUpFrom(f.get('follow_up_at'), cur()) : null,
       agenda_for: f.get('agenda_for') || null,
       ...collectLocation(),
       repeat_rule: collectRepeat(),
@@ -241,7 +260,7 @@ export function openEditor(task, defaults = {}, opts = {}) {
 // Inspector panel: same fields, no Save button; every change saves (debounced), Cmd/Ctrl+Enter saves now.
 export function renderTaskInspector(container, task) {
   container.innerHTML = `<form class="inspector-form" data-inspector-task="${task.id}" novalidate>
-    <div class="inspector-head"><span class="inspector-kind">Action</span><span class="save-state" aria-live="polite"></span></div>
+    <div class="inspector-head"><span class="inspector-kind">Action</span><span class="save-state" aria-live="polite"></span>${isOpen(task) ? '<button type="button" class="btn small insp-delegate" data-delegate-task title="Hand this to someone and track it in Waiting For (A)">⏳ Delegate</button>' : ''}</div>
     ${stampsHtml(task)}
     ${taskFieldsHtml(task, task, { inspector: true })}
     <div class="actions">${secondaryButtons(task)}</div>

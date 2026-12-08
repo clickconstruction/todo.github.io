@@ -106,7 +106,7 @@ export function taskRow(t, { showProject = true, markNext = null, reorder = fals
     <div class="row-main"><div class="row-title">${titleHtml(t.title)}</div>${t.gain && !done ? `<div class="row-gain">→ ${esc(t.gain)}${t.gain_by === 'agent' ? ' <span class="chip sug">Claude suggested</span>' : ''}</div>` : ''}${meta.length ? `<div class="row-meta">${meta.join('')}</div>` : ''}${prog}</div>
     <span class="row-signals">${firstUrl(t.title) ? '' : linkHtml(taskLink(t), 'sig-link')}${t.notes ? '<span class="sig-note" title="Has notes" aria-label="Has notes">📝</span>' : ''}
       ${isOpen(t) ? `<button class="flag-btn ${t.flagged ? 'on' : ''}" data-flag="${t.id}" aria-pressed="${!!t.flagged}" aria-label="${t.flagged ? 'Unflag' : 'Flag'}" title="${t.flagged ? 'Unflag' : 'Flag'}">⚑</button>` : ''}</span>
-    ${handles}${reorder ? '' : addSub}${extra}
+    ${handles}${reorder ? '' : addSub}${typeof extra === 'function' ? extra(t) : extra}
   </li>`;
 }
 
