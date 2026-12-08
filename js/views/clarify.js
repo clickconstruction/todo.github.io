@@ -4,11 +4,13 @@
 // the item sits on the left and the decision on the right. A suggestion is one press (the button, or ⏎):
 // Claude's, when it has drafted one on the item (tasks.suggestion, js/inbox-suggestion.js; items with one
 // come first, Dismiss takes it down, and a prompt to draft the rest is a copy away), else a project and tags
-// from similar items. c copies the item for Claude, C offers the asks.
+// from similar items (the app's own, and it says so). c copies the item for Claude, C offers the asks.
 // Every decision can be undone (↶), and Skip leaves an item for later in this session.
+// The title is edited where it stands: a click turns it into a field of the same size (see "the title" below).
 import { db, app, sb, run, syncRow, esc, byId, isOpen, taskSort, tagsFor, toast, tagLabel } from '../state.js';
 import { startOfToday, addDays, fmtDate, atDefaultTime } from '../dates.js';
-import { saveTask, setLinks, convertToProject, capture } from '../data.js';
+import { saveTask, setLinks, convertToProject, capture, afterTaskWrite } from '../data.js';
+import { titleHtml } from '../rows.js';
 import { tagPickerHtml, wireTagPicker } from '../editors/tagPicker.js';
 import { attachmentsFor, signedUrl } from '../editors/attachField.js';
 import { ENERGY, isTickled, returnedFromTickler, suggestFor, makeSomeday, fileToReference, topics, saveReference, dayKey, somedayCategories, delegate, tickle } from '../gtd.js';
@@ -46,6 +48,100 @@ const current = () => {
   return t;
 };
 
+// ---------- the title, edited where it stands ----------
+// A click on the title (or ⏎ / Space with it in focus) swaps it for a field in the same place, with the same type
+// and wrapping, so nothing on the card moves; a click on a link in it still opens the link. ⏎ or leaving the field
+// saves, Esc puts the old title back, and an empty one is never saved. While it is open it lives in state().title
+// ({ id, value, start, end, focused }): every draw reads the live field first and puts its text, caret and focus
+// back after (as the mind sweep does for its box, v162), so a live update or another save never throws away what
+// was typed. Only the title's own element is swapped on open and close, never the view: a title saved by leaving
+// the field for a button must not redraw the button between its press and its click (v128).
+const titleBox = () => document.querySelector('[data-cl-title-edit]');
+const titleBlock = (t) => {
+  const e = state().title;
+  if (e && e.id === t.id) return `<b class="cl-title editing" data-value="${esc(e.value)}"><textarea data-cl-title-edit="${t.id}" rows="1" aria-label="Title" autocomplete="off" spellcheck="true" enterkeyhint="done">${esc(e.value)}</textarea></b>`;
+  return `<b class="cl-title" data-cl-title="${t.id}" role="button" tabindex="0" title="Click to edit the title">${titleHtml(t.title)}</b>`;
+};
+function rememberTitle() {
+  const e = state().title; const el = titleBox();
+  if (e && el) Object.assign(e, { value: el.value, start: el.selectionStart, end: el.selectionEnd, focused: document.activeElement === el });
+}
+function focusTitle() {
+  const e = state().title; const el = titleBox();
+  if (!e || !el || !e.focused) return;
+  el.focus({ preventScroll: true });
+  try { el.setSelectionRange(e.start ?? e.value.length, e.end ?? e.value.length); } catch { /* not a text field */ }
+}
+function drawTitle(t) {
+  const el = document.querySelector('.cl-item .cl-title');
+  if (!el) return;
+  el.outerHTML = titleBlock(t);
+  focusTitle();
+}
+function openTitle(id, sel) {
+  const t = current();
+  if (!t || t.id !== id || state().title) return;
+  const end = t.title.length;
+  state().title = { id, value: t.title, start: sel ? sel[0] : end, end: sel ? sel[1] : end, focused: true };
+  drawTitle(t);
+}
+// Where in the title a click landed, or what was selected in it, so the caret starts there. A link stands for its
+// whole URL, so with one in the title the places don't line up and the caret goes to the end.
+function placeIn(el, e) {
+  if (el.querySelector('a')) return null;
+  const sel = getSelection();
+  if (sel && !sel.isCollapsed && sel.anchorNode && sel.anchorNode.nodeType === 3 && sel.anchorNode === sel.focusNode && el.contains(sel.anchorNode)) return [Math.min(sel.anchorOffset, sel.focusOffset), Math.max(sel.anchorOffset, sel.focusOffset)];
+  const p = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;
+  const r = !p && document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
+  const node = p ? p.offsetNode : r && r.startContainer;
+  const at = p ? p.offset : r && r.startOffset;
+  return node && node.nodeType === 3 && el.contains(node) ? [at, at] : null;
+}
+// A press in progress: a draw between its down and its up would lose the click (v128).
+let pressed = false;
+document.addEventListener('pointerdown', () => { pressed = true; }, true);
+['pointerup', 'pointercancel'].forEach((n) => document.addEventListener(n, () => { pressed = false; }, true));
+const afterPress = () => new Promise((done) => { let n = 0; const look = () => (pressed && n++ < 60 ? setTimeout(look, 30) : setTimeout(done, 0)); look(); });
+// A title on its way to the server. A decision waits for it, so the row a decision gets back never crosses it.
+let titleSave = null;
+async function closeTitle(save) {
+  const s = state(); const e = s.title;
+  if (!e) return;
+  const el = titleBox();
+  const value = (el ? el.value : e.value).replace(/\s+/g, ' ').trim();
+  s.title = null;
+  const t = byId(db.tasks, e.id);
+  if (!t) return;
+  if (!save || !value || value === t.title) {
+    drawTitle(t);
+    if (save && !value) toast('A title can’t be empty, so it stays as it was');
+    return;
+  }
+  const old = t.title;
+  const panelTitle = () => { const f = document.querySelector(`#inspector form[data-inspector-task="${t.id}"]`); return f && f.elements.title; };
+  const inPanel = (from, to) => { const f = panelTitle(); if (f && f.value === from) f.value = to; }; // the panel's own field, when it shows this card and is untouched
+  t.title = value; // shown at once; the row that comes back settles it
+  drawTitle(t);
+  inPanel(old, value);
+  const job = (async () => {
+    try {
+      const [row] = await run(sb.from('tasks').update({ title: value }).eq('id', t.id).select());
+      syncRow('tasks', t, row);
+      await afterTaskWrite(row);
+    } catch { // run() has said why; the old title is back and the field is open again with what was typed
+      (byId(db.tasks, t.id) || t).title = old;
+      inPanel(value, old);
+      const now = current();
+      if (now && now.id === t.id && !state().title) state().title = { id: t.id, value, start: value.length, end: value.length, focused: document.activeElement === document.body };
+    }
+  })();
+  titleSave = job;
+  await job;
+  if (titleSave === job) titleSave = null;
+  await afterPress();
+  app.render();
+}
+
 function snapshot(t) {
   return { id: t.id, row: Object.fromEntries(COLS.map((k) => [k, t[k] ?? null])), tagIds: tagsFor(t.id).map((g) => g.id) };
 }
@@ -61,6 +157,7 @@ function record(snap, kind, undo = null) {
 }
 
 export async function undoLast() {
+  if (titleSave) await titleSave;
   const s = state();
   const h = s.history.pop();
   if (!h) return;
@@ -102,7 +199,7 @@ function itemCard(t) {
   const files = attachmentsFor('task_id', t.id).length;
   const meta = [`Captured ${esc(fmtDate(t.created_at))}`, returnedFromTickler(t) && '📆 from the tickler', files && `📎 ${files}`].filter(Boolean).join(' · ');
   const pics = attachmentsFor('task_id', t.id).filter((a) => a.mime.startsWith('image/')).slice(0, 4);
-  return `<div class="cl-item"><b>${esc(t.title)}</b><span class="cl-meta">${meta}</span>
+  return `<div class="cl-item">${titleBlock(t)}<span class="cl-meta">${meta}</span>
     ${pics.length ? `<div class="cl-pics">${pics.map((a) => `<img class="cl-thumb" data-cl-thumb="${esc(a.path)}" alt="${esc(a.name)}">`).join('')}</div>` : ''}
     ${t.notes ? `<p class="cl-notes">${esc(t.notes.slice(0, 400))}${t.notes.length > 400 ? '…' : ''}</p>` : ''}
     <label class="gain-card cl-gain-row"><span class="gain-label"><span aria-hidden="true">✦</span> What do I gain?</span>
@@ -286,7 +383,10 @@ async function copyDraftPrompt() {
 
 export function viewClarify() {
   const s = state();
+  drawing = true; queueMicrotask(() => { drawing = false; }); // this draw takes the open title field with it; mountClarify puts it back
+  rememberTitle();
   const t = current();
+  if (s.title && (!t || s.title.id !== t.id)) s.title = null;
   const remaining = clarifyQueue().filter((x) => !s.skipped.has(x.id)).length;
   const total = s.done + remaining + s.skipped.size;
   const head = `${openReview() ? '<a class="back" href="#weekly/inbox">‹ Weekly Review</a>' : ''}<div class="view-head"><h1 class="inbox">Process Inbox</h1></div>
@@ -313,14 +413,19 @@ export function viewClarify() {
       ${GROUPS.map(([label, hint, keys]) => `<div class="cl-glabel">${label}<span>${hint}</span></div><div class="cl-grid">${keys.map(choice).join('')}</div>`).join('')}`;
   }
   // The suggestion is one press: the button files it (⏎ does too) with the project and tags it names.
-  const sugBtn = sug ? `<button type="button" class="cl-sug" data-clarify="suggested" title="File it with this project and these tags (⏎)"><span class="cl-sug-ok" aria-hidden="true">✓</span>File it as suggested<span class="chip">${esc(sug.project.name)}</span>${sug.tags.map((g) => `<span class="chip">${esc(tagLabel(g))}</span>`).join('')}<kbd>⏎</kbd></button>` : '';
-  return `${head}${draftLine(clarifyQueue().filter((x) => !s.skipped.has(x.id)))}<div class="cl-cols"><div class="cl-left">${itemCard(t)}${cs ? claudeBar(cs) : sugBtn}</div><div class="cl-right">${body}</div></div>
+  // It is the app's own (suggestFor: similar items already filed, else a project its words name), and says so,
+  // since the line above it speaks of Claude's.
+  const sugBtn = sug ? `<div class="cl-own" data-cl-own><div class="cl-claude-head"><span class="chip">The app suggests</span><span>${sug.via ? 'going by its words' : 'going by similar items you’ve filed'}</span></div>
+    <button type="button" class="cl-sug" data-clarify="suggested" title="File it with this project and these tags (⏎)"><span class="cl-sug-ok" aria-hidden="true">✓</span>File it as suggested<span class="chip">${esc(sug.project.name)}</span>${sug.tags.map((g) => `<span class="chip">${esc(tagLabel(g))}</span>`).join('')}<kbd>⏎</kbd></button></div>` : '';
+  return `${head}${draftLine(clarifyQueue().filter((x) => !s.skipped.has(x.id)))}<div class="cl-stage"><div class="cl-cols"><div class="cl-left">${itemCard(t)}${cs ? claudeBar(cs) : sugBtn}</div><div class="cl-right">${body}</div></div></div>
     <div class="cl-bar"><button class="btn small" data-clarify="undo" ${s.history.length ? '' : 'disabled'}>↶ Undo</button><span class="hint cl-keys">1–9 choose · ⏎ save · Esc back</span><button class="btn small" data-clarify="skip">Skip →</button></div>`;
 }
 
 // After render: wire the next-action form's tag chips (prefilled from the suggestion).
+let drawing = false;
 export function mountClarify() {
   const s = state();
+  drawing = false;
   document.querySelectorAll('[data-cl-thumb]').forEach(async (img) => { try { img.src = await signedUrl(img.dataset.clThumb); } catch { img.remove(); } });
   const form = document.querySelector('[data-clarify-form="next"]');
   if (form) {
@@ -333,12 +438,14 @@ export function mountClarify() {
     s.draft = null;
   }
   const first = document.querySelector('.cl-form input[type=text]');
-  if (first && !matchMedia('(pointer: coarse)').matches) first.focus();
+  if (s.title && s.title.focused) focusTitle(); // the title was being typed in: the caret goes back there, not to the form
+  else if (first && !matchMedia('(pointer: coarse)').matches) first.focus();
   if (s.mode === 'now' && !timer) startTimer();
 }
 
 // ---------- decisions ----------
 async function submitForm(form) {
+  if (titleSave) await titleSave;
   const t = current();
   if (!t) return;
   const s = state();
@@ -398,6 +505,7 @@ async function submitForm(form) {
 }
 
 export async function clarifyAction(action) {
+  if (titleSave) await titleSave;
   if (action === 'ask' || action === 'asks') { // ask: the card copied at once (c); asks: the sheet of the usual asks (C)
     const t = current();
     if (t) { const A = await import('../ask-claude.js'); if (action === 'ask') A.copyAsk(t, 'card'); else A.openAskClaude(t); }
@@ -466,8 +574,19 @@ export function onClarifySubmit(e) {
 
 // Keys while clarifying: 1–9 choose, ⏎ save/done, Esc back, s/→ skip, z/u undo.
 export function clarifyKey(e) {
-  if (!location.hash.startsWith('#clarify') || e.metaKey || e.ctrlKey || e.altKey) return false;
+  if (!location.hash.startsWith('#clarify')) return false;
+  // The title's own keys come first: ⏎ saves it (it never presses the suggestion), Esc puts the old one back.
+  const box = titleBox();
+  if (box && document.activeElement === box) {
+    if (e.isComposing || e.keyCode === 229) return false;
+    if (e.key === 'Enter') { e.preventDefault(); closeTitle(true); return true; }
+    if (e.key === 'Escape') { e.preventDefault(); closeTitle(false); return true; }
+    return false; // typing: every other key sleeps
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
   if (document.querySelector('#sheet').open || document.querySelector('#sheet2').open) return false;
+  const shown = document.activeElement.closest && document.activeElement.closest('[data-cl-title]');
+  if (shown && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openTitle(shown.dataset.clTitle); return true; }
   const s = state();
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.type !== 'radio' && document.activeElement.type !== 'checkbox';
   if (e.key === 'Escape') { if (s.mode) { e.preventDefault(); clarifyAction('back'); return true; } return false; }
@@ -487,10 +606,31 @@ export function clarifyKey(e) {
   return false;
 }
 
+// The title: a click opens it (a link in it stays a link), the field grows with its text, and leaving it saves.
+document.addEventListener('click', (e) => {
+  const el = e.target.closest && e.target.closest('[data-cl-title]');
+  if (el && !e.target.closest('a')) openTitle(el.dataset.clTitle, placeIn(el, e));
+});
+document.addEventListener('input', (e) => {
+  const el = e.target.closest && e.target.closest('[data-cl-title-edit]');
+  if (!el) return;
+  if (/[\r\n]/.test(el.value)) { const at = el.selectionStart; el.value = el.value.replace(/[\r\n]+/g, ' '); el.setSelectionRange(at, at); } // a title is one line; a pasted break is a space
+  el.parentElement.dataset.value = el.value; // the hidden copy that gives the field its height
+});
+document.addEventListener('focusout', (e) => {
+  const el = e.target.closest && e.target.closest('[data-cl-title-edit]');
+  // Not when a draw took the field (the new one gets its text), nor when only the window lost focus: still typing.
+  if (!el || drawing || !el.isConnected || document.activeElement === el) return;
+  closeTitle(true);
+});
+// Leaving the page with the field open (Back, a link) saves it too; this runs before the draw that follows.
+window.addEventListener('hashchange', () => { if (titleBox() && !location.hash.startsWith('#clarify')) closeTitle(true); });
+
 // The gain on the item card saves as you leave the field (Enter too); a suggestion you touch becomes yours.
 document.addEventListener('change', async (e) => {
   const el = e.target.closest && e.target.closest('[data-cl-gain]');
   if (!el) return;
+  if (titleSave) await titleSave;
   const t = byId(db.tasks, el.dataset.clGain);
   if (!t) return;
   const gain = el.value.trim().slice(0, 500);

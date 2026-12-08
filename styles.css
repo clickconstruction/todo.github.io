@@ -930,17 +930,38 @@ label.flag-toggle input { width: 22px; height: 22px; flex: none; }
 .cl-progress i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .25s; }
 .cl-item { display: grid; gap: 4px; padding: 14px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); margin-bottom: 12px; }
 .cl-item b { font-size: 19px; overflow-wrap: anywhere; }
+/* The title is edited where it stands. Shown and open share one box (same type, padding and wrapping), and the open
+   field takes its height from a hidden copy of its text in the same grid cell, so the card never jumps. */
+.cl-item .cl-title { position: relative; display: block; margin: -3px -8px; padding: 3px 28px 3px 8px; border-radius: 8px; line-height: 1.3; white-space: pre-wrap; cursor: text; }
+.cl-item .cl-title::before { content: '✎'; position: absolute; top: 5px; right: 8px; font-size: 13px; font-weight: 400; line-height: 1.5; color: var(--muted); opacity: .45; }
+.cl-item .cl-title:hover, .cl-item .cl-title:focus-visible { background: var(--surface-2); outline: none; }
+.cl-item .cl-title:hover::before, .cl-item .cl-title:focus-visible::before { opacity: 1; }
+.cl-item .cl-title:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.cl-item .cl-title a { cursor: pointer; }
+.cl-item .cl-title.editing { display: grid; background: var(--surface-2); box-shadow: 0 0 0 2px var(--accent); }
+.cl-item .cl-title.editing::before { content: none; }
+.cl-item .cl-title.editing::after { content: attr(data-value) ' '; grid-area: 1 / 1; visibility: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cl-item .cl-title textarea { grid-area: 1 / 1; display: block; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; font: inherit; line-height: inherit; color: inherit; resize: none; overflow: hidden; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cl-meta { color: var(--muted); font-size: 13px; }
 .cl-notes { margin: 6px 0 0; white-space: pre-wrap; color: var(--muted); font-size: 14px; max-height: 9em; overflow: auto; overflow-wrap: anywhere; }
-.cl-item .cl-gain-row { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding: 0 12px; height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+/* The gain box: the question and its field share a row while the field has room for its hint, else the field takes
+   a row of its own under the question (a narrow card once cut the hint off at "Say it in o"). */
+.cl-item .cl-gain-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-top: 6px; padding: 5px 12px; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
 .cl-item .cl-gain-row .gain-label { flex: none; margin: 0; font-size: 13px; color: var(--accent); white-space: nowrap; }
-.cl-item .cl-gain-row input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; font-size: 15px; outline: none; }
-.cl-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+.cl-item .cl-gain-row input { flex: 1 1 170px; min-width: 0; min-height: 32px; border: 0; background: transparent; padding: 0; font-size: 15px; outline: none; }
+.cl-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+.cl-acts .btn { white-space: nowrap; }
 .cl-acts kbd { margin-left: 8px; font: 700 11px/18px -apple-system, system-ui, sans-serif; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; background: var(--surface); }
 .cl-left { display: flex; flex-direction: column; gap: 12px; }
+@container cl-stage (min-width: 500px) and (max-width: 620px) { .cl-acts .btn { flex: 1 1 auto; } } /* a narrow card: its two buttons take a row each, so each fills its row */
 .cl-left .cl-item { margin-bottom: 0; }
+/* Two columns go by the room the page itself has, not the window: with the sidebar and the inspector open a wide
+   window leaves the page about 520px. The choices then go by the room their column has (see .cl-grid). */
+.cl-stage { container: cl-stage / inline-size; }
 .cl-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-@media (min-width: 900px) { .cl-cols { grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 24px; align-items: start; } }
+@container cl-stage (min-width: 500px) { .cl-cols { grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 24px; align-items: start; } }
+.cl-right { container: cl-right / inline-size; }
+.cl-own { display: flex; flex-direction: column; gap: 8px; }
 .cl-sug { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; width: 100%; min-height: 52px; padding: 10px 16px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font: inherit; font-size: 15px; font-weight: 700; text-align: left; cursor: pointer; }
 .cl-sug:hover { filter: brightness(1.08); }
 .cl-sug .chip { background: rgba(255,255,255,.18); color: #fff; font-size: 13px; font-weight: 600; }
@@ -968,6 +989,14 @@ label.flag-toggle input { width: 22px; height: 22px; flex: none; }
 .cl-choice kbd { position: static; flex: none; width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font: 700 12px/1 -apple-system, system-ui, sans-serif; display: grid; place-items: center; }
 .cl-choice .cl-ct { display: grid; gap: 2px; min-width: 0; }
 .cl-choice .cl-ct b { line-height: 1.15; }
+.cl-choice .cl-ct b, .cl-choice .cl-ct span { min-width: 0; overflow-wrap: anywhere; }
+/* A column too narrow for two tiles side by side lists the choices one to a row, name and hint on a line. Two tiles
+   in 225px once clipped "Delegate" and "Someday" and let the hints run out of their tiles. */
+@container cl-right (max-width: 309px) {
+  .cl-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .cl-choice { min-height: 44px; padding: 6px 12px; }
+  .cl-choice .cl-ct { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+}
 .cl-choice.pri { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
 .cl-choice.pri kbd { border-color: var(--accent); color: var(--text); }
 .cl-choice.warn:hover { border-color: var(--due); }
