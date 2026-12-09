@@ -30,7 +30,7 @@ import { viewChecklists, viewChecklist } from './views/checklists.js';
 import { viewDaily } from './views/daily.js';
 import { viewSix } from './views/six.js';
 import { viewBuckets } from './views/buckets.js';
-import { beginDraw, endDraw, gaugeHtml, hasBuckets, ensureCarry, syncRecordSoon, ensureTicker } from './buckets.js';
+import { beginDraw, endDraw, gaugeHtml, hasBuckets, ensureCarry, syncRecordSoon, ensureTicker, ensureWatch } from './buckets.js';
 import { viewSheets, viewDebrief } from './views/sheets.js';
 import { viewSettle } from './views/settle.js';
 import { viewSlipbox } from './views/slipbox.js';
@@ -122,7 +122,7 @@ export function render() {
   const gauge = $('a[data-nav="buckets"]');
   if (gauge) { gauge.innerHTML = gaugeHtml(); gauge.classList.toggle('nav-gauge', hasBuckets()); }
   endDraw();
-  if (app.user && !app.libraryLoading) { ensureCarry(); syncRecordSoon(); ensureTicker(); }
+  if (app.user && !app.libraryLoading) { ensureCarry(); syncRecordSoon(); ensureTicker(); ensureWatch(); }
   applySidebar();
   renderInspector();
   if ('setAppBadge' in navigator) (inboxCount + dueCount ? navigator.setAppBadge(inboxCount + dueCount) : navigator.clearAppBadge()).catch(() => {});

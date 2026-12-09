@@ -299,7 +299,7 @@
     }
     return null;
   }
-  // Day buckets (not in the database yet: these are the rules its triggers would keep).
+  // Day buckets: mirrors of day_buckets_guard and day_bucket_lines_guard (migration 20261118000001).
   function bucketGuard(r, before) {
     if (!String(r.name || '').trim()) return 'A bucket needs a name.';
     if (!['lines', 'rest'].includes(r.kind)) return 'A bucket holds lines, or is the rest of your lists.';
@@ -577,7 +577,7 @@
       async rpc(name, args) {
         touch();
         // Day buckets: what belongs to one day lives on that day's row (daily_reviews.buckets), changed one
-        // piece at a time so two devices never overwrite each other. Not in the database yet.
+        // piece at a time so two devices never overwrite each other. Mirrors of the bucket_* functions (migration 20261118000001).
         if (/^bucket_(tick|skip|place|minutes|timer|record|carry|uncarry)$/.test(name)) {
           const day = args.p_day;
           const fail = (message) => ({ data: null, error: { message } });

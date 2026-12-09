@@ -13,7 +13,7 @@
 // the bucket marked for Six's cards. Each piece is changed through its own database function (bucket_tick,
 // bucket_skip, bucket_place, bucket_minutes, bucket_timer, bucket_record, bucket_carry, bucket_uncarry), so two devices never overwrite
 // each other's day.
-import { db, app, sb, run, esc, byId, onHoldTagFor } from './state.js';
+import { db, app, sb, run, esc, byId, onHoldTagFor, inflight } from './state.js';
 import { isDaily, isCheck, onDay, isTicked } from './dailies.js';
 import { dayKey } from './daily-rules.js';
 import { atDefaultTime } from './dates.js';
@@ -114,7 +114,7 @@ export function nudge(st = frame()) {
   return `“${open.name}” is still open${open.total ? ` · ${open.done} of ${open.total}` : ''}`;
 }
 export const forgetPour = () => { pour = null; last = null; nudgedAt = null; };
-export const __resetBuckets = () => { pour = null; last = null; carriedFor = null; nudgedAt = null; if (ticker) { clearInterval(ticker); ticker = null; } }; // the smoke suite: a fresh day
+export const __resetBuckets = () => { pour = null; last = null; carriedFor = null; nudgedAt = null; if (ticker) { clearInterval(ticker); ticker = null; } if (watcher) { clearInterval(watcher); watcher = null; } lookedAt = 0; behind = false; }; // the smoke suite: a fresh day
 
 // ---------- the day's row, here first, then in the database ----------
 function localRow(key) {
@@ -134,6 +134,7 @@ function takeRow(row) {
 // One change to the day: `change` makes it here and the screen is drawn at once; the database function
 // follows. If it refuses, the day's row is read back, so the screen is honest.
 async function change(key, name, args, local) {
+  seq += 1; // a look elsewhere that started before this is already old
   local(localRow(key).buckets);
   app.render();
   try { takeRow(await run(sb.rpc(name, { p_day: key, ...args }))); } catch {
@@ -147,7 +148,7 @@ export const skipBucket = (bucketId, on, key = todayKey()) => change(key, 'bucke
 // timer() starts or stops its timer. One timer runs at a time: starting one stops the other and keeps its
 // minutes. The database does the sums with its own clock; this is the same sum, drawn at once.
 const elapsed = (since) => (since ? Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60000)) : 0);
-export const setMinutes = (bucketId, n, key = todayKey()) => change(key, 'bucket_minutes', { p_bucket: bucketId, p_minutes: n }, (bag) => { bag.minutes = { ...bag.minutes, [bucketId]: n }; });
+export const setMinutes = (bucketId, n, key = todayKey()) => change(key, 'bucket_minutes', { p_bucket: bucketId, p_minutes: n }, (bag) => { bag.minutes = { ...bag.minutes, [bucketId]: n }; bag.timing = { ...bag.timing }; delete bag.timing[bucketId]; });
 export const timer = (bucketId, on, key = todayKey()) => change(key, 'bucket_timer', { p_bucket: bucketId, p_on: on }, (bag) => {
   bag.minutes = { ...bag.minutes }; bag.timing = { ...bag.timing };
   Object.keys(bag.timing).filter((id) => (on ? id !== bucketId : id === bucketId)).forEach((id) => { bag.minutes[id] = (bag.minutes[id] || 0) + elapsed(bag.timing[id]); delete bag.timing[id]; });
@@ -183,6 +184,62 @@ export function ensureTicker() {
   if (!hasBuckets() || !runningNow().length) { if (ticker) { clearInterval(ticker); ticker = null; } return; }
   tickStamp = stampOf(frame());
   if (!ticker) ticker = setInterval(onTick, window.__bkTickMs || 1000);
+}
+// ---------- changes made elsewhere ----------
+// Claude's day_buckets tool and another device write the same rows. While the buckets page is open they are
+// read again every 20 seconds: the day's row, the buckets, their lines, and the cards and dailies shown.
+// On any other page only the day's row is read, once a minute, for the gauge (Six reads it itself while it
+// is open). What was read is drawn by the same rule as the timer: the whole page on the buckets page, only
+// the gauge elsewhere, and never under a sheet, a field or a press; it waits and is drawn when that is over.
+let watcher = null;
+let lookedAt = 0;
+let looking = false;
+let behind = false; // something was read that is not on the screen yet
+let seq = 0; // counts the changes made here
+const lookStamp = () => JSON.stringify(dayState().rows.map((r) => [r.id, r.name, r.state, r.goal, r.minutes, r.timing, r.skippedAt, r.lines.map((l) => [l.kind, l.id, l.title, l.ticked, !!l.off])]));
+const quiet = async (q) => { try { const { data, error } = await q; return error ? null : data || []; } catch { return null; } };
+const merge = (list, rows) => (rows || []).forEach((row) => { const old = byId(list, row.id); if (old) Object.assign(old, row); else list.push(row); });
+function drawWhatCame() {
+  if (busy()) { behind = true; return; }
+  behind = false;
+  if (location.hash.startsWith('#buckets')) { app.render(); return; }
+  const a = document.querySelector('a[data-nav="buckets"]');
+  if (a) { beginDraw(); a.innerHTML = gaugeHtml(); endDraw(); }
+}
+async function look() {
+  if (!app.user || !hasBuckets()) { clearInterval(watcher); watcher = null; return; }
+  if (behind && !busy()) drawWhatCame();
+  const page = location.hash.startsWith('#buckets');
+  if (looking || app.libraryLoading || inflight.n || document.visibilityState === 'hidden' || location.hash.startsWith('#six')) return;
+  if (Date.now() - lookedAt < (window.__bkLookMs || (page ? 20000 : 60000))) return;
+  looking = true; lookedAt = Date.now();
+  try {
+    const key = todayKey(); const at = seq; const before = lookStamp();
+    const lineTasks = page ? liveLines().filter((l) => l.kind === 'daily').map((l) => l.task_id) : [];
+    const [rows, buckets, lines, ticks] = await Promise.all([
+      quiet(sb.from('daily_reviews').select('*').eq('day', key)),
+      page ? quiet(sb.from('day_buckets').select('*')) : null,
+      page ? quiet(sb.from('day_bucket_lines').select('*').is('archived_at', null).or(`day.is.null,day.gte.${backKey(key, 7)}`)) : null,
+      lineTasks.length ? quiet(sb.from('daily_ticks').select('*').eq('day', key).in('task_id', lineTasks)) : null,
+    ]);
+    if (at !== seq || inflight.n || !rows) return; // changed here meanwhile, or offline: the next look reads it
+    const row = rows[0];
+    // The cards the day names and the dailies in the buckets, as they are now (one read).
+    const ids = page ? [...new Set([...((row && row.focus) || []), ...(lines || []).filter((l) => l.kind === 'daily').map((l) => l.task_id)])] : ((row && row.focus) || []).filter((id) => !byId(db.tasks, id));
+    const tasks = ids.length ? await quiet(sb.from('tasks').select('*').in('id', ids)) : null;
+    if (at !== seq || inflight.n) return;
+    if (row) takeRow(row);
+    if (buckets) db.dayBuckets = buckets;
+    if (lines) db.bucketLines = lines;
+    merge(db.tasks, tasks);
+    merge((db.dailyTicks = db.dailyTicks || []), ticks);
+    if (lookStamp() !== before) drawWhatCame();
+  } finally { looking = false; }
+}
+// Called after every draw: the watch runs while there are buckets.
+export function ensureWatch() {
+  if (!app.user || !hasBuckets()) { if (watcher) { clearInterval(watcher); watcher = null; } return; }
+  if (!watcher) { lookedAt = Date.now(); watcher = setInterval(look, Math.min(5000, window.__bkLookMs || 5000)); }
 }
 // Cards into a bucket. placeHere() only says so on this screen (before the cards land on the day's list, so
 // they are never drawn in the wrong bucket); placeCards() also tells the database.

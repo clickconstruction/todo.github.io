@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 const TOKEN = 'tt_' + 'a'.repeat(32);
 const HASH = createHash('sha256').update(TOKEN).digest('hex');
 const UID = '11111111-1111-1111-1111-111111111111';
-const db = { tasks: [], tags: [], task_tags: [], projects: [], folders: [], api_tokens: [{ id: 't1', user_id: UID, token_hash: HASH, scope: 'full' }], email_senders: [{ id: 'e1', user_id: UID, email: 'robert@douglasmining.com' }], project_tags: [], places: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], perspectives: [], imports: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], review_sessions: [], review_items: [], slipbox_notes: [], task_waits: [], events: [], daily_ticks: [], tree_links: [], task_contacts: [] };
+const db = { tasks: [], tags: [], task_tags: [], projects: [], folders: [], api_tokens: [{ id: 't1', user_id: UID, token_hash: HASH, scope: 'full' }], email_senders: [{ id: 'e1', user_id: UID, email: 'owner@example.com' }], project_tags: [], places: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], perspectives: [], imports: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], review_sessions: [], review_items: [], slipbox_notes: [], task_waits: [], events: [], daily_ticks: [], tree_links: [], task_contacts: [], day_buckets: [], day_bucket_lines: [] };
 let n = 0; const id = () => `00000000-0000-0000-0000-${String(++n).padStart(12, '0')}`;
 // Tiny PostgREST imitation: eq/is/in filters, POST/PATCH/DELETE.
 const pushed = []; // requests to push services
@@ -163,6 +163,37 @@ globalThis.fetch = async (url, init = {}) => {
     db.api_tokens.push(row); Object.assign(c, { used_at: new Date().toISOString(), token_id: row.id, computer: b.p_name });
     return new Response(JSON.stringify({ ok: true, token_id: row.id, name: b.p_name }), { status: 200 });
   }
+  if (/\/rest\/v1\/rpc\/bucket_(tick|skip|place|minutes|timer|record|carry|uncarry)$/.test(String(url))) { // mirror of migration 20261118000001 (the SQL is tested in supabase/tests/day_buckets.sql)
+    const b = JSON.parse(init.body); const fn = String(url).split('/rpc/')[1]; const bad = (message) => new Response(JSON.stringify({ message }), { status: 400 });
+    (globalThis.bucketCalls = globalThis.bucketCalls || []).push({ fn, ...b });
+    let r = db.daily_reviews.find((x) => x.day === b.p_day && x.user_id === b.owner);
+    if (!r) { r = { id: id(), user_id: b.owner, day: b.p_day, focus: [], carried: [], carried_at: null, started_at: null, shutdown_at: null, buckets: {} }; db.daily_reviews.push(r); }
+    const bag = r.buckets = { of: {}, ticked: [], skipped: {}, minutes: {}, timing: {}, record: {}, carried_lines: [], lines_carried_at: null, ...(r.buckets || {}) };
+    const live = (bid) => db.day_buckets.find((x) => x.id === bid && x.user_id === b.owner && !x.archived_at && x.kind === 'lines');
+    const stop = (bid) => { if (!bag.timing[bid]) return; bag.minutes[bid] = (bag.minutes[bid] || 0) + Math.max(0, Math.floor((Date.now() - Date.parse(bag.timing[bid])) / 60000)); delete bag.timing[bid]; };
+    if (fn === 'bucket_tick') { const l = db.day_bucket_lines.find((x) => x.id === b.p_line && x.user_id === b.owner); if (!l || l.kind !== 'label') return bad('That line isn’t a label of yours.'); bag.ticked = bag.ticked.filter((x) => x !== l.id); if (b.p_on) bag.ticked.push(l.id); }
+    if (fn === 'bucket_skip') { if (!live(b.p_bucket)) return bad('That bucket isn’t yours.'); if (b.p_on) bag.skipped[b.p_bucket] = bag.skipped[b.p_bucket] || new Date().toISOString(); else delete bag.skipped[b.p_bucket]; }
+    if (fn === 'bucket_minutes' || fn === 'bucket_timer') {
+      const k = live(b.p_bucket); if (!k) return bad('That bucket isn’t yours.'); if (!k.minutes) return bad('That bucket has no time goal.');
+      if (fn === 'bucket_minutes') { delete bag.timing[k.id]; bag.minutes[k.id] = b.p_minutes; }
+      else if (b.p_on) { Object.keys(bag.timing).filter((x) => x !== k.id).forEach(stop); bag.timing[k.id] = bag.timing[k.id] || new Date().toISOString(); } else stop(k.id);
+    }
+    if (fn === 'bucket_place') { if (b.p_bucket && !live(b.p_bucket)) return bad('That bucket isn’t yours.'); for (const tid of b.p_tasks) { if (!db.tasks.some((t) => t.id === tid && t.user_id === b.owner)) return bad('That card isn’t yours.'); if (b.p_bucket) bag.of[tid] = b.p_bucket; else delete bag.of[tid]; } }
+    if (fn === 'bucket_record') bag.record = b.p_record;
+    if (fn === 'bucket_carry' && !bag.lines_carried_at) {
+      const mine = db.day_bucket_lines.filter((x) => x.user_id === b.owner && x.kind === 'label' && !x.archived_at && x.day && x.day < b.p_day && live(x.bucket_id));
+      const pd = mine.map((x) => x.day).sort().pop();
+      const was = ((db.daily_reviews.find((x) => x.user_id === b.owner && x.day === pd) || {}).buckets || {}).ticked || [];
+      const made = mine.filter((x) => x.day === pd && !x.carried_from && !was.includes(x.id)).map((x) => ({ ...x, id: id(), day: b.p_day, carried_from: x.id }));
+      db.day_bucket_lines.push(...made); bag.carried_lines = made.map((x) => x.id);
+      const prev = db.daily_reviews.filter((x) => x.user_id === b.owner && x.day < b.p_day).sort((p, q) => q.day.localeCompare(p.day))[0];
+      const pof = (prev && prev.buckets && prev.buckets.of) || {};
+      (r.carried || []).forEach((tid) => { if (!bag.of[tid] && pof[tid] && live(pof[tid])) bag.of[tid] = pof[tid]; });
+      bag.lines_carried_at = new Date().toISOString();
+    }
+    if (fn === 'bucket_uncarry') { db.day_bucket_lines.forEach((l) => { if (bag.carried_lines.includes(l.id)) l.archived_at = new Date().toISOString(); }); bag.carried_lines = []; }
+    return new Response(JSON.stringify(r), { status: 200 });
+  }
   if (String(url).includes('/rest/v1/rpc/')) { rpcCalls.push({ fn: String(url).split('/rpc/')[1], body: JSON.parse(init.body) }); return new Response('{}', { status: 200 }); }
   const u = new URL(url); const table = u.pathname.split('/').pop();
   const filters = [...u.searchParams].filter(([k]) => !['select','order','limit','offset','or'].includes(k));
@@ -229,6 +260,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (m === 'POST') { const add = (Array.isArray(body) ? body : [body]).map(b => ({ id: id(), in_inbox: true, flagged: false, notes: '', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), parent_id: null, project_id: null, completed_at: null, dropped_at: null, due_at: null, defer_at: null, status: 'active', place_id: null, location_trigger: null, location_radius_m: null, ...(table === 'places' ? { radius_m: 402, archived_at: null, address: '', notes: '' } : {}), ...(table === 'checklists' ? { complete_action: true, archived_at: null } : {}), ...(table === 'review_items' ? { status: 'pending', note: '', changed: {}, priority: false } : {}), ...(table === 'checklist_runs' ? { started_at: new Date().toISOString(), finished_at: null } : {}), ...(table === 'daily_ticks' ? { state: 'done' } : {}), ...(table === 'tree_links' ? { state: 'accepted', proposed_by: 'user', archived_at: null } : {}), ...(table === 'goals' ? { kind: 'goal', status: 'active' } : {}), ...b })); if (table === 'tasks') add.forEach((r) => dailyGuard(r)); rows.push(...add); return init.headers.Prefer ? res(add, 201) : res(null, 201); }
   if (m === 'PATCH') { const hit = rows.filter((r) => match(r) && orMatch(r)); hit.forEach(r => Object.assign(r, body, 'updated_at' in r ? { updated_at: new Date().toISOString() } : {})); if (table === 'user_settings') hit.forEach((r) => ['purpose', 'vision'].forEach((k) => { if (body[`${k}_read_at`]) r[k] = String(r[k] || '').replace(/^([ \t]*(?:[-*][ \t]+)?)\[[xX]\]/gm, '$1[ ]'); })); // mirror of user_settings_read_clears
   if (table === 'people_groups') hit.forEach((g) => { if (g.archived_at) db.people.forEach((p) => { if (p.group_id === g.id) p.group_id = null; }); }); // people_groups_archive
+  if (table === 'day_buckets' && body.six) hit.forEach((k) => db.day_buckets.forEach((x) => { if (x.id !== k.id && x.user_id === k.user_id) x.six = false; })); // day_buckets_one_six
   if (table === 'tasks') hit.forEach((r) => { if (!r.waiting_on) r.follow_up_at = null; dailyGuard(r, r.__was); delete r.__was; }); return init.headers.Prefer ? res(hit) : res(null, 204); }
   if (m === 'DELETE') { db[table] = rows.filter(r => !match(r)); return res(null, 204); }
 };
@@ -253,7 +285,7 @@ assert(init.body.result.protocolVersion === '2025-06-18' && init.body.result.cap
 assert((await worker.fetch(new Request('https://mcp.todotooling.com/mcp', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }), env, ctx)).status === 202, 'notification -> 202');
 const list = await call('tools/list');
 const TOOL_NAMES = list.body.result.tools.map((x) => x.name);
-assert(list.body.result.tools.length === 83 && list.body.result.tools.every(t => t.inputSchema && !t.run), 'tools/list: 83 tools, no internals leaked');
+assert(list.body.result.tools.length === 84 && list.body.result.tools.every(t => t.inputSchema && !t.run), 'tools/list: 84 tools, no internals leaked');
 const cap = await tool('capture', { title: 'Call GVEC about utilities' });
 assert(cap.in_inbox && cap.title === 'Call GVEC about utilities', 'capture lands in inbox');
 assert((await tool('list_inbox', {})).count === 1, 'list_inbox shows it');
@@ -348,26 +380,26 @@ const utcDue = db.tasks[0].due_at;
 assert(utcDue === '2026-09-25T22:00:00.000Z', `due 5pm Chicago stored as ${utcDue}`);
 
 // ---------- email capture ----------
-assert(isAuthenticated('mx.cloudflare.net; dkim=pass header.d=douglasmining.com header.s=google; spf=pass smtp.mailfrom=robert@douglasmining.com; dmarc=pass', 'douglasmining.com'), 'auth: dmarc pass');
+assert(isAuthenticated('mx.cloudflare.net; dkim=pass header.d=douglasmining.com header.s=google; spf=pass smtp.mailfrom=owner@example.com; dmarc=pass', 'douglasmining.com'), 'auth: dmarc pass');
 assert(isAuthenticated('dkim=pass header.d=douglasmining.com; dmarc=none', 'douglasmining.com'), 'auth: aligned dkim');
 assert(isAuthenticated('dkim=fail; spf=pass smtp.mailfrom=bounce@mail.douglasmining.com', 'douglasmining.com'), 'auth: aligned spf subdomain');
 assert(!isAuthenticated('dkim=pass header.d=evil.com; spf=pass smtp.mailfrom=x@evil.com; dmarc=fail', 'douglasmining.com'), 'auth: unaligned pass rejected');
 assert(!isAuthenticated('', 'douglasmining.com'), 'auth: missing results rejected');
-const t1 = emailToTask({ subject: 'Fwd: RE: Plans for Jodi', text: 'Please release all three.\r\n\r\n\r\n\r\nThanks', date: '2026-09-22T12:00:00Z', attachments: [{ filename: 'plans.pdf' }] }, 'robert@douglasmining.com');
+const t1 = emailToTask({ subject: 'Fwd: RE: Plans for Jodi', text: 'Please release all three.\r\n\r\n\r\n\r\nThanks', date: '2026-09-22T12:00:00Z', attachments: [{ filename: 'plans.pdf' }] }, 'owner@example.com');
 assert(t1.title === 'Plans for Jodi' && t1.notes.includes('Attachments: plans.pdf') && !t1.notes.includes('\n\n\n'), 'emailToTask cleans subject, notes, attachments');
 assert(emailToTask({ subject: '', html: '<p>Call GVEC</p><p>re: utilities</p>' }, 'a@b.c').title === 'Call GVEC', 'emailToTask falls back to first body line (html)');
 
 const raw = (from, subject, body) => [`From: Robert <${from}>`, 'To: inbox@todotooling.com', `Subject: ${subject}`, 'Date: Tue, 22 Sep 2026 17:00:00 -0500', 'Content-Type: text/plain; charset=utf-8', '', body].join('\r\n');
 const mail = (from, subject, body, auth) => { const m = { from, raw: raw(from, subject, body), headers: new Headers(auth ? { 'arc-authentication-results': auth } : {}), rejected: null, setReject(r) { this.rejected = r; } }; return m; };
 const before = db.tasks.length;
-const good = mail('robert@douglasmining.com', 'Fwd: Call 1st mortgage', 'Ask where to mail payment', 'i=1; mx.cloudflare.net; dkim=pass header.d=douglasmining.com; dmarc=pass');
+const good = mail('owner@example.com', 'Fwd: Call 1st mortgage', 'Ask where to mail payment', 'i=1; mx.cloudflare.net; dkim=pass header.d=douglasmining.com; dmarc=pass');
 await worker.email(good, env);
 const made = db.tasks[db.tasks.length - 1];
 assert(!good.rejected && db.tasks.length === before + 1 && made.title === 'Call 1st mortgage' && made.source === 'email' && made.user_id === UID && made.in_inbox, 'email from approved sender becomes inbox task');
 const stranger = mail('someone@else.com', 'Buy crypto', 'spam', 'dmarc=pass');
 await worker.email(stranger, env);
 assert(stranger.rejected && db.tasks.length === before + 1, 'unknown sender rejected, no task');
-const spoof = mail('robert@douglasmining.com', 'Spoofed', 'x', 'dkim=pass header.d=evil.com; dmarc=fail');
+const spoof = mail('owner@example.com', 'Spoofed', 'x', 'dkim=pass header.d=evil.com; dmarc=fail');
 await worker.email(spoof, env);
 assert(spoof.rejected && db.tasks.length === before + 1, 'spoofed From rejected, no task');
 
@@ -1148,8 +1180,8 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   const fri = followTag('Signed change order [fri]', new Date('2026-09-23T15:00:00Z'), 'America/Chicago');
   assert(fri.subject === 'Signed change order' && fri.days === 2 && followTag('Quote [3d]').days === 3 && followTag('Quote [2w]').days === 14 && followTag('No tag').days === null, 'follow-up tags: [fri], [3d], [2w]');
   assert(nameFor({ address: 'jodi.park@parkhomes.com' }) === 'Jodi Park' && nameFor({ name: 'Hiro Tanaka', address: 'h@x.com' }) === 'Hiro Tanaka', 'names from addresses');
-  const rawTo = (to, subject, body, extra = []) => ['From: Robert <robert@douglasmining.com>', `To: ${to}`, ...extra, `Subject: ${subject}`, 'Date: Wed, 23 Sep 2026 10:00:00 -0500', 'Content-Type: text/plain; charset=utf-8', '', body].join('\r\n');
-  const send = async (raw) => { const m = { from: 'robert@douglasmining.com', to: 'inbox@todotooling.com', raw, headers: new Headers({ 'arc-authentication-results': 'dkim=pass header.d=douglasmining.com; dmarc=pass' }), rejected: null, setReject(r) { this.rejected = r; } }; await worker.email(m, env); return m; };
+  const rawTo = (to, subject, body, extra = []) => ['From: Robert <owner@example.com>', `To: ${to}`, ...extra, `Subject: ${subject}`, 'Date: Wed, 23 Sep 2026 10:00:00 -0500', 'Content-Type: text/plain; charset=utf-8', '', body].join('\r\n');
+  const send = async (raw) => { const m = { from: 'owner@example.com', to: 'inbox@todotooling.com', raw, headers: new Headers({ 'arc-authentication-results': 'dkim=pass header.d=douglasmining.com; dmarc=pass' }), rejected: null, setReject(r) { this.rejected = r; } }; await worker.email(m, env); return m; };
   const n0 = db.tasks.length;
   const bcc = await send(rawTo('Jodi Park <jodi@parkhomes.com>, Hiro <hiro@example.com>', 'Re: Signed change order [3d]', 'Hi Jodi, can you sign and send back the change order?'));
   const w = db.tasks[db.tasks.length - 1];
@@ -1168,7 +1200,7 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   assert(db.tasks[db.tasks.length - 1].waiting_on === db.people.find((p) => p.email === 'hiro@example.com').id, 'CC works too');
   await send(rawTo('inbox@todotooling.com', 'Buy a trailer lock', 'x'));
   assert(db.tasks[db.tasks.length - 1].in_inbox && !db.tasks[db.tasks.length - 1].waiting_on, 'sent To the Inbox: an Inbox item as before');
-  const mp = ['From: Robert <robert@douglasmining.com>', 'To: Jodi Park <jodi@parkhomes.com>', 'Subject: Change order to sign', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="b1"', '',
+  const mp = ['From: Robert <owner@example.com>', 'To: Jodi Park <jodi@parkhomes.com>', 'Subject: Change order to sign', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="b1"', '',
     '--b1', 'Content-Type: text/plain; charset=utf-8', '', 'Attached.', '--b1', 'Content-Type: application/pdf; name="co.pdf"', 'Content-Disposition: attachment; filename="co.pdf"', 'Content-Transfer-Encoding: base64', '', btoa('%PDF-1.4 change order'), '--b1--', ''].join('\r\n');
   await send(mp);
   const wa = db.tasks[db.tasks.length - 1];
@@ -2290,5 +2322,80 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   assert(mcpWithCode.status === 401, 'a pairing code is not a token: the MCP refuses it');
   globalThis.fetch = orig;
   db.api_tokens = db.api_tokens.filter((x) => x.id === 't1' || !x.name || !/^(Paired|Claude Code on|Second)/.test(x.name)); db.tasks = db.tasks.filter((t) => t.id !== 'pairOther'); delete db.pairing_codes;
+}
+{ // Day buckets: the same rows and the same gate as the app (js/bucket-rules.js)
+  const today = localToday(); const yesterday = plusDays(-1);
+  db.daily_reviews = []; db.daily_ticks = []; // a fresh day
+  const refused = async (args) => { try { await tool('day_buckets', args); return ''; } catch (e) { return e.message; } };
+  const stamp = () => ({ created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  const none = await tool('day_buckets', {});
+  assert(none.buckets.length === 0 && /setup/.test(none.note), 'day_buckets: with none yet it says how to start');
+  const s0 = await tool('day_buckets', { action: 'setup' });
+  const [b1, b2, b3] = s0.buckets.map((b) => b.id);
+  assert(s0.buckets.map((b) => b.name).join('|') === 'Keep me level|Must happen today|Move one project|Everything else' && s0.buckets[3].rest && s0.buckets[1].six_lands_here && s0.open.name === 'Keep me level' && s0.buckets[0].state === 'nothing in it yet' && s0.buckets[1].state === 'after the open one' && db.day_buckets.every((b) => b.user_id === UID), 'day_buckets setup: the four to start from, in order, the first one open');
+  assert(/already/.test(await refused({ action: 'setup' })), 'day_buckets setup: not twice');
+  const mk = (o) => { const t = { id: id(), user_id: UID, in_inbox: false, completed_at: null, dropped_at: null, planned_at: null, notes: '', ...stamp(), ...o }; db.tasks.push(t); return t; };
+  const walk = mk({ title: 'Walk before screens', daily: { tier: 'must', since: plusDays(-30) } });
+  const c1 = mk({ title: 'Get plans released' }); const c2 = mk({ title: 'Write recovery instructions' });
+  await tool('day_buckets', { action: 'add_daily', bucket: 'Keep me level', id: walk.id });
+  const s1 = await tool('day_buckets', { action: 'add_label', bucket: 'keep me level', title: 'Lunch away from the desk', every_day: true });
+  const lunch = s1.buckets[0].lines[1];
+  assert(s1.buckets[0].count === '0 of 2' && s1.buckets[0].state === 'filling' && s1.buckets[0].lines.map((l) => l.kind).join() === 'daily,label' && lunch.every_day && s1.open.next === 'Walk before screens' && db.day_bucket_lines.every((l) => l.user_id === UID), 'day_buckets: a daily and a label in a bucket, found by its name; the open bucket says what is next');
+  assert(/not a daily/.test(await refused({ action: 'add_daily', bucket: b1, id: c1.id })), 'day_buckets add_daily: an ordinary card is not a daily line');
+  await tool('day_buckets', { action: 'add_card', bucket: 'Move one project', ids: [c2.id] });
+  const s3 = await tool('day_buckets', { action: 'add_card', bucket: b2, ids: [c1.id] });
+  const row = db.daily_reviews.find((r) => r.day === today && r.user_id === UID);
+  assert(row.focus.join() === [c2.id, c1.id].join() && row.buckets.of[c2.id] === b3 && row.buckets.of[c1.id] === b2 && chicago(c1.planned_at).startsWith(today) && s3.buckets[1].lines[0].kind === 'card' && s3.buckets[2].count === '0 of 1', 'day_buckets add_card: onto the day’s list (the one six shows), planned today, each in its bucket');
+  const t1 = await tool('day_buckets', { action: 'tick', title: 'Walk before screens' });
+  assert(db.daily_ticks.some((x) => x.task_id === walk.id && x.day === today && x.state === 'done') && t1.buckets[0].count === '1 of 2' && t1.open.next === 'Lunch away from the desk', 'day_buckets tick: a daily line is the daily’s own tick for today');
+  const t2 = await tool('day_buckets', { action: 'tick', line: lunch.id });
+  assert(t2.buckets[0].state === 'full' && t2.open.name === 'Must happen today' && row.buckets.ticked.join() === lunch.id && row.buckets.record[b1].state === 'full' && row.buckets.record[b2].state === 'open', 'day_buckets tick: a full bucket pours into the next, and the day’s record is written');
+  assert(/complete_task/.test(await refused({ action: 'tick', title: 'Get plans released' })), 'day_buckets tick: a card is finished with complete_task');
+  const u1 = await tool('day_buckets', { action: 'untick', title: 'Walk before screens' });
+  assert(u1.open.name === 'Keep me level' && db.daily_ticks.find((x) => x.task_id === walk.id).state === 'cleared', 'day_buckets untick: the tick is cleared, never deleted, and the bucket is open again');
+  const ahead = await tool('day_buckets', { action: 'add_label', bucket: b3, title: 'Sketch the plan' });
+  const t3 = await tool('day_buckets', { action: 'tick', title: 'Sketch the plan' });
+  assert(/ahead of its turn/.test(t3.said) && t3.open.name === 'Keep me level' && t3.buckets[2].count === '1 of 2' && ahead.buckets[2].lines.length === 2, 'day_buckets: the order is a nudge: a tick ahead counts, and it says which bucket is still open');
+  await tool('day_buckets', { action: 'tick', title: 'Walk before screens' });
+  const n1 = await tool('day_buckets', { action: 'not_today', bucket: 'Must happen today' });
+  assert(n1.buckets[1].state === 'not today' && n1.open.name === 'Move one project' && row.buckets.record[b2].state === 'skipped', 'day_buckets not_today: set aside, recorded as skipped, and the next one opens');
+  const g1 = await tool('day_buckets', { action: 'time_goal', bucket: 'Move one project', minutes: 45 });
+  assert(g1.buckets[2].time.goal === 45 && g1.buckets[2].time.minutes === 0 && /45 minutes/.test(g1.said) && /1 to 600/.test(await refused({ action: 'time_goal', bucket: b3, minutes: 601 })) && /no time goal/.test(await refused({ action: 'start_timer', bucket: b1 })), 'day_buckets time_goal: a bucket can also fill by minutes; a timer needs a goal');
+  await tool('day_buckets', { action: 'add_minutes', bucket: b3, minutes: 15 });
+  const tm = await tool('day_buckets', { action: 'start_timer', bucket: 'Move one project' });
+  assert(tm.buckets[2].time.timer_running && tm.buckets[2].time.minutes === 15 && tm.buckets[2].state === 'filling', 'day_buckets: minutes written down, then a timer');
+  row.buckets.timing[b3] = new Date(Date.now() - 31 * 60000).toISOString(); // 31 minutes go by
+  const f1 = await tool('day_buckets', {});
+  assert(f1.buckets[2].state === 'full' && f1.buckets[2].time.filled_by_time && f1.buckets[2].time.minutes === 46 && f1.through && f1.open.name === 'Everything else' && f1.buckets[3].state === 'open', 'day_buckets: the minutes reaching the goal fill the bucket, and the day is through');
+  await tool('day_buckets', { action: 'stop_timer', bucket: b3 });
+  assert(row.buckets.minutes[b3] === 46 && !row.buckets.timing[b3] && row.buckets.record[b3].by === 'minutes' && row.buckets.record[b3].goal === 45, 'day_buckets stop_timer: its whole minutes are kept, and the record says it was filled by time');
+  await tool('day_buckets', { action: 'take_back', bucket: 'Must happen today' });
+  const mv = await tool('day_buckets', { action: 'move_line', title: 'Get plans released', bucket: 'Keep me level' });
+  assert(row.buckets.of[c1.id] === b1 && mv.buckets[0].count === '2 of 3' && mv.open.name === 'Keep me level' && row.focus.length === 2, 'day_buckets move_line: a card moves to another bucket and stays on the day’s list');
+  const out = await tool('day_buckets', { action: 'take_out', title: 'Lunch away from the desk' });
+  assert(db.day_bucket_lines.find((l) => l.id === lunch.id).archived_at && db.day_bucket_lines.length === 3 && /put away/.test(out.said) && out.buckets[0].count === '1 of 2' && /six remove/.test(await refused({ action: 'take_out', title: 'Get plans released' })), 'day_buckets take_out: a label is put away, never deleted; a card comes off with six remove');
+  await tool('day_buckets', { action: 'add_bucket', name: 'Deep work' });
+  const mb = await tool('day_buckets', { action: 'move_bucket', bucket: 'Deep work', to: '1' });
+  assert(mb.buckets.map((b) => b.name).join('|') === 'Deep work|Keep me level|Must happen today|Move one project|Everything else' && mb.open.name === 'Deep work', 'day_buckets add_bucket, move_bucket: a new one goes last of the lined ones and can be moved first');
+  await tool('day_buckets', { action: 'rename_bucket', bucket: 'Deep work', name: 'Focus' });
+  const pa = await tool('day_buckets', { action: 'put_away_bucket', bucket: 'Focus' });
+  assert(pa.put_away.map((b) => b.name).join() === 'Focus' && pa.buckets.length === 4 && db.day_buckets.length === 5 && /rest of the lists/.test(await refused({ action: 'put_away_bucket', bucket: 'Everything else' })), 'day_buckets rename_bucket, put_away_bucket: kept, not deleted; the rest stays');
+  const bb = await tool('day_buckets', { action: 'bring_back_bucket', bucket: 'Focus' });
+  assert(bb.buckets.length === 5 && !bb.put_away.length, 'day_buckets bring_back_bucket');
+  await tool('day_buckets', { action: 'put_away_bucket', bucket: 'Focus' });
+  const sx = await tool('day_buckets', { action: 'six_lands_here', bucket: 'Keep me level' });
+  assert(sx.buckets[0].six_lands_here && !sx.buckets[1].six_lands_here, 'day_buckets six_lands_here: one bucket takes the cards that have no bucket of their own');
+  // Yesterday's one-off label, left unticked, comes over once.
+  db.day_bucket_lines.push({ id: id(), user_id: UID, bucket_id: b2, kind: 'label', title: 'Text Dale about Saturday', day: yesterday, sort: 0, ...stamp() });
+  db.daily_reviews.push({ id: id(), user_id: UID, day: yesterday, focus: [], carried: [], buckets: { ticked: [] } });
+  const cy = await tool('day_buckets', { action: 'carry' });
+  const came = cy.buckets[1].lines.find((l) => l.title === 'Text Dale about Saturday');
+  const again = await tool('day_buckets', { action: 'carry' });
+  assert(came && came.from_yesterday && !came.every_day && again.buckets[1].lines.filter((l) => l.title === 'Text Dale about Saturday').length === 1 && row.carried_at, 'day_buckets carry: yesterday’s unticked label comes over once, marked');
+  const un = await tool('day_buckets', { action: 'undo_carry' });
+  assert(!un.buckets[1].lines.some((l) => l.title === 'Text Dale about Saturday') && db.day_bucket_lines.find((l) => l.id === came.id).archived_at, 'day_buckets undo_carry: what came over is put away again');
+  db.day_buckets.push({ id: id(), user_id: '22222222-2222-2222-2222-222222222222', name: 'Theirs', kind: 'lines', sort: 0, ...stamp() });
+  const fin = await tool('day_buckets', {});
+  assert(!JSON.stringify(fin).includes('Theirs') && /No bucket/.test(await refused({ action: 'rename_bucket', bucket: 'Theirs', name: 'Mine' })) && globalThis.bucketCalls.every((c) => c.owner === UID && c.p_day === today), 'day_buckets: only the token owner’s buckets, and every change names the owner and today');
 }
 console.log('ALL PASSED');

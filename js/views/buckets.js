@@ -276,7 +276,7 @@ export async function bucketsAction(el) {
     const said = r.state === 'waiting' && a !== 'timer-stop' ? B.nudge(st) : '';
     if (a === 'add-min') {
       const add = Number(el.dataset.n) || 15;
-      const before = (B.bagOf(key).minutes || {})[b.id] || 0;
+      const before = r.minutes; // with what a running timer has counted: writing the total down stops it
       await B.setMinutes(b.id, before + add, key);
       toast(said || `${add} minutes added to “${b.name}”`, [{ label: 'Undo', run: () => B.setMinutes(b.id, Math.max(0, ((B.bagOf(key).minutes || {})[b.id] || 0) - add), key) }]);
       return;

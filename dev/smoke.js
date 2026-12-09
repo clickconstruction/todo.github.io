@@ -124,6 +124,7 @@ async function dayBuckets(check) {
   check('rules: a bucket with a time goal is full at its minutes or when every line is ticked, whichever comes first', states(g) === 'full,open,full,later' && g.rows[0].by === 'minutes' && g.rows[1].by === null && g.rows[1].minutes === 10 && g.rows[2].by === 'ticks' && R.gate(day({ lines: L(0), minutes: 500 })).rows[0].state === 'open', `${states(g)} ${g.rows.map((r) => r.by).join()}`);
   g = R.gate(day({ lines: [], goal: 45, minutes: 20 }));
   check('rules: a time goal with no lines is something to finish; the record keeps the minutes and how it filled', states(g) === 'open,later' && R.recordOf(g.rows).b1.minutes === 20 && R.recordOf(R.gate(day({ lines: [], goal: 45, minutes: 50 })).rows).b1.by === 'minutes' && R.minutesNow(10, '2026-12-09T10:00:00Z', Date.parse('2026-12-09T10:07:40Z')) === 17 && R.minutesLine(g.rows[0]) === '20 of 45 min', JSON.stringify(R.recordOf(g.rows)));
+  check('rules: a record is the same whatever order the database gives its keys back in', R.sameRecord({ b1: { name: 'A', state: 'full', done: 1, total: 1 }, b2: { state: 'open' } }, { b2: { state: 'open' }, b1: { total: 1, done: 1, state: 'full', name: 'A' } }) && !R.sameRecord({ b1: { state: 'full' } }, { b1: { state: 'open' } }));
   const tb = T();
   const todayRow = () => tb.daily_reviews.find((r) => r.day === new Date().toLocaleDateString('sv'));
   window.__bkTickMs = 100; // a running timer is looked at ten times a second here
@@ -197,6 +198,22 @@ async function dayBuckets(check) {
   // Undo the carry
   await go('#buckets'); $('[data-bk="uncarry"]').click(); await until(() => !$('.six-carried') && !todayRow().focus.includes('t11') && !!tb.day_bucket_lines.find((l) => l.carried_from === 'ln4').archived_at);
   check('Undo takes yesterday’s leftovers back off today: the card off the list, the label put away, not deleted', !todayRow().focus.includes('t11') && !!tb.day_bucket_lines.find((l) => l.carried_from === 'ln4').archived_at && !!todayRow().carried_at && !!todayRow().buckets.lines_carried_at);
+  // Changes made elsewhere (Claude's day_buckets tool, another device): only the database's rows change here
+  const elsewhere = (on) => { const r = todayRow(); r.buckets = { ...r.buckets, ticked: on ? [...new Set([...(r.buckets.ticked || []), 'ln3'])] : (r.buckets.ticked || []).filter((x) => x !== 'ln3') }; r.updated_at = new Date().toISOString(); };
+  window.__bkLookMs = 100; __resetBuckets(); (await import('/js/router.js')).render(); await wait(50);
+  const wasFull = bk('bk1').classList.contains('full');
+  elsewhere(false); await until(() => bk('bk1') && bk('bk1').classList.contains('open'), 2500);
+  check('a change made elsewhere is on the page at the next look, with no click', wasFull && bk('bk1').classList.contains('open') && bk('bk1').classList.contains('on') && /^open on/.test(rows()[0]), rows().join(' / '));
+  $('[data-bk="new-bucket"]').click(); await until(() => $('#sheet2').open);
+  elsewhere(true); await wait(500);
+  const held = bk('bk1').classList.contains('open');
+  $('#sheet2').close(); document.activeElement && document.activeElement.blur && document.activeElement.blur();
+  await until(() => bk('bk1') && bk('bk1').classList.contains('full'), 2500);
+  check('never under an open sheet: what came is drawn when the sheet closes', held && bk('bk1').classList.contains('full'), rows().join(' / '));
+  await go('#inbox'); elsewhere(false); await until(() => /^open on/.test(rows()[0] || ''), 2500);
+  check('on another page only the gauge follows', /^open on/.test(rows()[0]) && location.hash === '#inbox', rows().join(' / '));
+  elsewhere(true); await until(() => /^full/.test(rows()[0] || ''), 2500);
+  window.__bkLookMs = 0; await go('#buckets');
   // Customize hides it
   app.settings = { ...app.settings, sidebar: { hidden: ['buckets'] } }; (await import('/js/router.js')).render(); await wait(50);
   check('Customize → Hide takes the gauge out of the sidebar', gauge().classList.contains('nav-hidden') && getComputedStyle(gauge()).display === 'none');

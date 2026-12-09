@@ -61,7 +61,9 @@ export function recordOf(rows) {
   });
   return out;
 }
-export const sameRecord = (a, b) => JSON.stringify(a || {}) === JSON.stringify(b || {});
+// The same record, whatever order its keys come in (the database's jsonb keeps its own order).
+const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => { o[k] = canon(v[k]); return o; }, {}) : v);
+export const sameRecord = (a, b) => JSON.stringify(canon(a || {})) === JSON.stringify(canon(b || {}));
 
 // One bucket over the days before today: [{ day, state: 'full' | 'skipped' | 'open' | 'none' }], oldest first.
 // records: { 'YYYY-MM-DD': record } ; days: the day keys to look at, oldest first.
