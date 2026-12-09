@@ -25,6 +25,7 @@ import { handlePair } from './pair.js';
 import { checklistTools } from './checklists.js';
 import { dailyTools } from './daily.js';
 import { sixTools } from './six.js';
+import { bucketsTools } from './buckets.js';
 import { dailiesTools, dailiesFor, dailyOut } from './dailies.js';
 import { describeDaily, readDaily, onDay } from '../../js/daily-rules.js';
 import { settleTools } from './settle.js';
@@ -2513,6 +2514,7 @@ TOOLS.push(...dailiesTools({ localDate }));
 TOOLS.push(...treeTools());
 TOOLS.push(...dailyTools({ OPEN, zonedToIso, localDate, availableTasks, calendar: (api, from, to) => calendarEvents(api, from, to, api.ctx, { sha256Hex }) }));
 TOOLS.push(...sixTools({ localDate, zonedToIso, availableTasks }));
+TOOLS.push(...bucketsTools({ localDate, zonedToIso }));
 TOOLS.push(...horizonsTools({ OPEN, zonedToIso, localDate, availableTasks, calendar: (api, from, to) => calendarEvents(api, from, to, api.ctx, { sha256Hex }) }));
 TOOLS.push(...weeklyTools({ OPEN, zonedToIso, localDate, tool: (name) => TOOLS.find((t) => t.name === name), calendar: (api, from, to) => calendarEvents(api, from, to, api.ctx, { sha256Hex }) }));
 

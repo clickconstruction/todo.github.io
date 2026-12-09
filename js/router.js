@@ -29,6 +29,8 @@ import { viewShare, mountShare } from './views/capture.js';
 import { viewChecklists, viewChecklist } from './views/checklists.js';
 import { viewDaily } from './views/daily.js';
 import { viewSix } from './views/six.js';
+import { viewBuckets } from './views/buckets.js';
+import { beginDraw, endDraw, gaugeHtml, hasBuckets, ensureCarry, syncRecordSoon, ensureTicker, ensureWatch } from './buckets.js';
 import { viewSheets, viewDebrief } from './views/sheets.js';
 import { viewSettle } from './views/settle.js';
 import { viewSlipbox } from './views/slipbox.js';
@@ -43,14 +45,14 @@ import { somedayCount } from './views/someday.js';
 import { rowFor } from './views/daily.js';
 import { bigDue } from './views/horizons.js';
 
-const UNFOCUSED = new Set(['inbox', 'search', 'settings', 'import', 'alerts', 'places', 'template', 'done', 'clarify', 'tickler', 'reference', 'person', 'weekly', 'sweep', 'someday', 'horizons', 'area', 'goal', 'share', 'checklists', 'checklist', 'daily', 'settle', 'full', 'slipbox', 'reading', 'matrix', 'events', 'six', 'sheets', 'added']);
+const UNFOCUSED = new Set(['inbox', 'search', 'settings', 'import', 'alerts', 'places', 'template', 'done', 'clarify', 'tickler', 'reference', 'person', 'weekly', 'sweep', 'someday', 'horizons', 'area', 'goal', 'share', 'checklists', 'checklist', 'daily', 'settle', 'full', 'slipbox', 'reading', 'matrix', 'events', 'six', 'sheets', 'added', 'buckets']);
 const VIEWS = {
   search: viewSearch, inbox: viewInbox, forecast: viewForecast, projects: viewProjects, project: viewProject,
   tags: viewTags, tag: viewTag, settings: viewSettings, done: viewDone, flagged: viewFlagged, review: viewReview,
   nearby: viewNearby, places: viewPlaces, alerts: viewAlerts, perspective: viewPerspective, perspectives: viewPerspectives, import: viewImport, template: viewTemplate,
   clarify: viewClarify, tickler: viewTickler, reference: viewReference, waiting: viewWaiting, person: (id, sub) => (sub === 'debrief' ? viewDebrief(id) : viewPerson(id)), sheets: viewSheets,
   weekly: viewWeekly, sweep: viewSweep, someday: viewSomeday,
-  horizons: viewHorizons, area: viewArea, goal: viewGoal, now: viewNow, plan: viewPlan, share: viewShare, checklists: viewChecklists, checklist: viewChecklist, daily: viewDaily, six: viewSix, settle: viewSettle, full: viewFullReview, slipbox: viewSlipbox, reading: viewReading, matrix: viewMatrix, events: viewEvents, added: viewAdded,
+  horizons: viewHorizons, area: viewArea, goal: viewGoal, now: viewNow, plan: viewPlan, share: viewShare, checklists: viewChecklists, checklist: viewChecklist, daily: viewDaily, six: viewSix, buckets: viewBuckets, settle: viewSettle, full: viewFullReview, slipbox: viewSlipbox, reading: viewReading, matrix: viewMatrix, events: viewEvents, added: viewAdded,
 };
 // Work that needs the rendered DOM (the Nearby map is mounted into its slot).
 const AFTER = { horizons: (sub, id) => sub === 'tree' && id !== 'review' && drawTree(), events: refreshEventDrives, forecast: refreshEventDrives, share: mountShare, plan: mountPlan, nearby: mountNearbyMap, clarify: mountClarify, sweep: mountSweep, weekly: (step) => step === 'sweep' && mountSweep(), reference: (id) => id && mountReferenceFiles(id) };
@@ -73,6 +75,7 @@ export function render() {
   // A project outside the focus still opens (e.g. from a link), without the banner.
   const ids = focusedProjectIds();
   const focused = !!ids && !UNFOCUSED.has(view) && !(view === 'project' && !ids.has(args[0]));
+  beginDraw(); // the day's buckets, looked at once: the page, the phone's strip and the sidebar's gauge all read it
   const html = focused ? withFocus(() => (VIEWS[view] || viewInbox)(...args)) : (VIEWS[view] || viewInbox)(...args);
   const banner = focused ? `<div class="focus-banner" role="status"><span>🎯 Focused on <b>${esc(focusLabel())}</b></span>
     <span><button class="link-btn" data-act="focus">Change</button><button class="link-btn" data-act="unfocus">Unfocus</button></span></div>` : '';
@@ -112,9 +115,14 @@ export function render() {
   const big = bigDue();
   $('#badge-horizons').textContent = big.yearly.length || big.quarterly ? '•' : '';
   // Views that live under "More" on phones light up the More tab.
-  $('#more-tab').classList.toggle('active', ['tags', 'tag', 'done', 'settings', 'search', 'review', 'nearby', 'places', 'alerts', 'perspective', 'perspectives', 'import', 'waiting', 'person', 'tickler', 'reference', 'weekly', 'someday', 'horizons', 'area', 'goal', 'now', 'checklists', 'checklist', 'settle', 'daily', 'slipbox', 'reading', 'matrix', 'events', 'six', 'added'].includes(view));
+  $('#more-tab').classList.toggle('active', ['tags', 'tag', 'done', 'settings', 'search', 'review', 'nearby', 'places', 'alerts', 'perspective', 'perspectives', 'import', 'waiting', 'person', 'tickler', 'reference', 'weekly', 'someday', 'horizons', 'area', 'goal', 'now', 'checklists', 'checklist', 'settle', 'daily', 'slipbox', 'reading', 'matrix', 'events', 'six', 'added', 'buckets'].includes(view));
   const nav = $('#nav-perspectives');
   if (nav) nav.innerHTML = ids ? withFocus(() => perspectiveNav(view === 'perspective' ? args[0] : null)) : perspectiveNav(view === 'perspective' ? args[0] : null);
+  // The day's buckets in the sidebar: a small stepped gauge (a plain link until there are buckets).
+  const gauge = $('a[data-nav="buckets"]');
+  if (gauge) { gauge.innerHTML = gaugeHtml(); gauge.classList.toggle('nav-gauge', hasBuckets()); }
+  endDraw();
+  if (app.user && !app.libraryLoading) { ensureCarry(); syncRecordSoon(); ensureTicker(); ensureWatch(); }
   applySidebar();
   renderInspector();
   if ('setAppBadge' in navigator) (inboxCount + dueCount ? navigator.setAppBadge(inboxCount + dueCount) : navigator.clearAppBadge()).catch(() => {});

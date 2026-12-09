@@ -13,6 +13,7 @@ import { calendarEvents, calendarErrors, liveCalendars, fmtEventTime } from '../
 import { ownEvents, fromHtml, distanceText, leaveByText } from '../events.js';
 import { upcomingEvents, eventRow as ownEventRow } from './events.js';
 import { dailyBlock, mustLeft } from '../dailies.js';
+import { stripHtml } from '../buckets.js';
 
 const DAYS_AHEAD = 6;
 const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -171,6 +172,7 @@ export function viewForecast(selected = 'today') {
   const title = selected === 'today' ? `Today · ${today.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}`
     : selected === 'past' ? 'Past' : selected === 'future' ? 'Later' : new Date(selected + 'T00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   return `<div class="view-head"><h1 class="today">Forecast</h1><span><button class="btn small" data-act="new-event" title="Add something to your calendar">+ Event</button></span></div>
+    ${selected === 'today' ? stripHtml() : ''}
     <nav class="fc-strip" aria-label="Days">${strip}</nav>
     ${filterBar()}
     <p class="view-sub">${esc(title)}</p>

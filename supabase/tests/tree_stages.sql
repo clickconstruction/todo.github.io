@@ -1,4 +1,4 @@
--- Trees with stages, and cards locked on the tree (migration 20261118000001). One rolled-back transaction; every row ok = true.
+-- Trees with stages, and cards locked on the tree (migration 20261119000001). One rolled-back transaction; every row ok = true.
 begin;
 insert into auth.users (id, instance_id, aud, role, email) values ('00000000-0000-0000-0000-0000001b0001','00000000-0000-0000-0000-000000000000','authenticated','authenticated','ts1@test.invalid'),('00000000-0000-0000-0000-0000001b0002','00000000-0000-0000-0000-000000000000','authenticated','authenticated','ts2@test.invalid');
 create temp table r (n int generated always as identity, test text, ok boolean, detail text); grant all on r to authenticated;

@@ -1,6 +1,7 @@
 // Reads and writes. Every write goes to Supabase first, then updates `db`.
 import { sb, db, app, run, inflight, syncRow, toast, ask, byId, isOpen, taskSort, onHoldTagFor, showFolder } from './state.js';
 import { loadSettings } from './prefs.js';
+import { loadBuckets } from './buckets.js';
 import { openCompletionNote } from './editors/completion.js';
 import { saveReminders, refreshReminders } from './editors/notifyField.js';
 import { uploadFiles } from './editors/attachField.js';
@@ -87,6 +88,7 @@ export async function loadAll() {
   const cards = [...new Set([...treeLinks.filter((l) => l.requires_kind === 'task' && l.requires_id).map((l) => l.requires_id), ...treeLinks.filter((l) => l.node_kind === 'task').map((l) => l.node_id),
     ...treeItems.filter((x) => x.item_kind === 'task').map((x) => x.item_id)].filter((id) => !byId(tasks, id)))];
   db.treeTasks = cards.length ? await run(sb.from('tasks').select('*').in('id', cards.slice(0, 1000))) : [];
+  await loadBuckets(); // the day's buckets (js/buckets.js); quiet where they are not set up
   await loadSettings();
 }
 
