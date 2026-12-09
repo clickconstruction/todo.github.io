@@ -245,7 +245,7 @@
   function linkGuard(r, id0) {
     if (r.archived_at) return null;
     const owned = (kind, id) => (kind === 'goal' ? tables.goals : kind === 'project' ? tables.projects : kind === 'task' ? tables.tasks : []).some((x) => x.id === id && x.user_id === r.user_id);
-    // A card can be the locked one (not in the database yet): only behind a goal or a project, since a card
+    // A card can be the locked one (migration 20261118000001): only behind a goal or a project, since a card
     // waits for a card through task_waits, and never behind the project it is in.
     if (r.node_kind === 'task' && r.requires_id && r.requires_kind === 'task') return 'A card waits for a card through “Waits for”, not a tree link.';
     if (r.node_kind === 'task' && r.requires_kind === 'project' && tables.tasks.some((t) => t.id === r.node_id && t.project_id === r.requires_id)) return 'A card can’t wait for the project it is in: the project is done when its cards are.';
@@ -277,7 +277,7 @@
     }
     return false;
   }
-  // Trees with stages (not in the database yet: these are the rules its triggers would keep).
+  // Trees with stages: mirrors tree_stages_guard and tree_items_guard (migration 20261118000001).
   function treeGuardRow(r) { return String(r.name || '').trim() ? (['none', 'stages'].includes(r.gate) ? null : 'A tree’s gate is none or stages.') : 'A tree needs a name.'; }
   function stageGuard(r, before) {
     if (!String(r.name || '').trim()) return 'A stage needs a name.';
