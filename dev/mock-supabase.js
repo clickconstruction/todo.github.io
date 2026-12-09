@@ -5,6 +5,23 @@
 // Inspect or reset state from the console: window.__mock.tables, window.__mock.reset().
 (function () {
   const uid = 'u1';
+  // Trying a day by hand: the mock keeps its tables in this browser (localStorage), so a reload finds the day as
+  // it was left, and its clock can be moved on a day at a time to see tomorrow start (window.__mock.jump(1), or
+  // the links at the foot of the buckets page). __mock.reset() (the smoke suites) goes back to the plain seed on
+  // the real clock and stops saving, so a suite never reads or leaves a saved day.
+  const STORE = 'todo.mock.v1';
+  const SHIFT = 'todo.mock.shift';
+  const RealDate = Date;
+  const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const shiftDays = Number(stored(SHIFT)) || 0;
+  let shiftMs = shiftDays * 86400000;
+  if (shiftDays) {
+    class MockDate extends RealDate {
+      constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + shiftMs); }
+      static now() { return RealDate.now() + shiftMs; }
+    }
+    window.Date = MockDate;
+  }
   let n = 0;
   const id = () => `m${++n}`;
   const now = () => new Date().toISOString();
@@ -64,14 +81,67 @@
         { id: 'pl2', user_id: uid, name: 'Office', address: '200 Travis St', lat: 29.8000, lng: -95.3700, google_place_id: null, radius_m: 152, notes: '', archived_at: null, created_at: at(-9), updated_at: at(-9) },
         { id: 'pl3', user_id: uid, name: 'Old storage unit', address: '', lat: 29.9, lng: -95.5, google_place_id: null, radius_m: 402, notes: '', archived_at: at(-2), created_at: at(-30), updated_at: at(-2) },
       ],
-      daily_ticks: [], tree_links: [], task_waits: [], events: [], perspectives: [], imports: [], settle_ops: [], review_sessions: [], review_items: [], slipbox_notes: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], task_contacts: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], api_tokens: [], pairing_codes: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], email_senders: [{ id: 'e1', user_id: uid, email: 'robert@douglasmining.com', created_at: at(-10) }],
+      daily_ticks: [], day_buckets: [], day_bucket_lines: [], tree_links: [], task_waits: [], events: [], perspectives: [], imports: [], settle_ops: [], review_sessions: [], review_items: [], slipbox_notes: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], task_contacts: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], api_tokens: [], pairing_codes: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], email_senders: [{ id: 'e1', user_id: uid, email: 'robert@douglasmining.com', created_at: at(-10) }],
     };
   }
 
   let tables;
   let R = null; // js/repeat.js, for mirroring the repeat trigger
   import('/js/repeat.js').then((m) => { R = m; });
-  const reset = () => { n = 0; tables = seed(); tables.projects.forEach(reviewSchedule); window.__mock.tables = tables; };
+  let keeping = false; // true while the tables are a day being tried by hand (saved to this browser)
+  const reset = () => { n = 0; keeping = false; shiftMs = 0; tables = seed(); tables.projects.forEach(reviewSchedule); window.__mock.tables = tables; };
+  let saveT = null;
+  const saveNow = () => { saveT = null; if (!keeping || tables.tasks.length > 2000) return; try { localStorage.setItem(STORE, JSON.stringify({ n, tables })); } catch { /* full or private: this session only */ } };
+  const touch = () => { if (keeping && !saveT) saveT = setTimeout(saveNow, 150); };
+  window.addEventListener('pagehide', () => { if (saveT) { clearTimeout(saveT); saveNow(); } });
+  function restore() {
+    try { const kept = JSON.parse(stored(STORE) || 'null'); if (!kept || !kept.tables || !kept.tables.day_buckets) return false; n = kept.n || 0; tables = kept.tables; window.__mock.tables = tables; return true; } catch { return false; }
+  }
+  // A believable day for the day buckets, on top of the plain seed: four buckets, two dailies and a label that
+  // come back every morning, three cards picked for today, a week of records, and yesterday's leftovers (a card
+  // and a one-off label) waiting to come over. The suites start from the plain seed and add what they need.
+  function demoDay() {
+    const key = (days) => dayStr(new Date(at(days)));
+    const stamp = (days, hour) => ({ created_at: at(days, hour), updated_at: at(days, hour) });
+    const T = (o) => ({ ...DEFAULTS.tasks(), user_id: uid, in_inbox: false, sort: 0, ...stamp(-30), ...o });
+    tables.tasks.push(
+      T({ id: 'dl1', title: 'Walk before screens', daily: { tier: 'must', since: key(-30) } }),
+      T({ id: 'dl2', title: 'Ten quiet minutes', daily: { tier: 'must', since: key(-30) } }),
+      T({ id: 'dl3', title: 'Stretch the back', daily: { tier: 'should', since: key(-30) }, sort: 1 }),
+    );
+    const tick = (task_id, days) => ({ id: id(), user_id: uid, task_id, day: key(days), state: 'done', ...stamp(days, 7) });
+    [0, -1, -2, -4, -5, -6, -7, -8].forEach((d) => tables.daily_ticks.push(tick('dl1', d)));
+    [0, -1, -3, -4, -6, -7].forEach((d) => tables.daily_ticks.push(tick('dl2', d)));
+    [-1, -4].forEach((d) => tables.daily_ticks.push(tick('dl3', d)));
+    const B = (o) => ({ ...DEFAULTS.day_buckets(), user_id: uid, ...stamp(-30), ...o });
+    tables.day_buckets.push(
+      B({ id: 'bk1', name: 'Keep me level', sort: 0 }),
+      B({ id: 'bk2', name: 'Must happen today', sort: 1, six: true }),
+      B({ id: 'bk3', name: 'Move one project', sort: 2 }),
+      B({ id: 'bk4', name: 'Everything else', sort: 3, kind: 'rest' }),
+    );
+    const L = (o) => ({ ...DEFAULTS.day_bucket_lines(), user_id: uid, sort: 0, ...stamp(-30), ...o });
+    tables.day_bucket_lines.push(
+      L({ id: 'ln1', bucket_id: 'bk1', kind: 'daily', task_id: 'dl1', sort: 0 }),
+      L({ id: 'ln2', bucket_id: 'bk1', kind: 'daily', task_id: 'dl2', sort: 1 }),
+      L({ id: 'ln3', bucket_id: 'bk1', kind: 'label', title: 'Lunch away from the desk', sort: 2 }),
+      L({ id: 'ln4', bucket_id: 'bk2', kind: 'label', title: 'Text Dale about Saturday', day: key(-1), ...stamp(-1, 8) }),
+      L({ id: 'ln5', bucket_id: 'bk2', kind: 'label', title: 'Thank-you note to Hiro', day: key(-1), sort: 1, ...stamp(-1, 8) }),
+    );
+    const rec = (a, b, c) => ({ bk1: { name: 'Keep me level', state: a[0], done: a[1], total: 3 }, bk2: { name: 'Must happen today', state: b[0], done: b[1], total: b[2] }, bk3: { name: 'Move one project', state: c[0], done: c[1], total: 1 } });
+    const day = (days, o) => ({ ...DEFAULTS.daily_reviews(), id: id(), user_id: uid, day: key(days), ...stamp(days, 8), ...o });
+    tables.daily_reviews.push(
+      day(-7, { buckets: { record: rec(['full', 3], ['full', 2, 2], ['full', 1]) } }),
+      day(-6, { buckets: { record: rec(['full', 3], ['open', 1, 3], ['open', 0]) } }),
+      day(-5, { buckets: { record: rec(['skipped', 1], ['full', 3, 3], ['open', 0]) } }),
+      day(-4, { buckets: { record: rec(['full', 3], ['full', 2, 2], ['full', 1]) } }),
+      day(-3, { buckets: { record: rec(['open', 2], ['open', 0, 3], ['open', 0]) } }),
+      day(-2, { buckets: { record: rec(['full', 3], ['full', 3, 3], ['skipped', 0]) } }),
+      day(-1, { focus: ['t11', 'c1'], buckets: { of: { t11: 'bk2', c1: 'bk2' }, ticked: ['ln3', 'ln5'], skipped: {}, record: rec(['full', 3], ['open', 2, 4], ['open', 0]) } }),
+      day(0, { focus: ['t3', 't2', 't4'], buckets: { of: { t3: 'bk2', t2: 'bk2', t4: 'bk3' }, ticked: [], skipped: {} } }),
+    );
+    const t4 = tables.tasks.find((x) => x.id === 't4'); if (t4) t4.planned_at = at(0, 9);
+  }
 
   // ----- mirrored database rules -----
   const isOpen = (t) => !t.completed_at && !t.dropped_at;
@@ -229,6 +299,33 @@
     }
     return null;
   }
+  // Day buckets (not in the database yet: these are the rules its triggers would keep).
+  function bucketGuard(r, before) {
+    if (!String(r.name || '').trim()) return 'A bucket needs a name.';
+    if (!['lines', 'rest'].includes(r.kind)) return 'A bucket holds lines, or is the rest of your lists.';
+    if (before && before.kind !== r.kind) return 'A bucket keeps its kind.';
+    if (r.kind === 'rest' && !r.archived_at && tables.day_buckets.some((x) => x.user_id === r.user_id && x.kind === 'rest' && !x.archived_at && x.id !== r.id)) return 'One bucket is the rest of your lists.';
+    if (r.kind === 'rest' && r.six) return 'The rest of your lists holds no cards.';
+    return null;
+  }
+  function bucketLineGuard(r, before) {
+    const b = tables.day_buckets.find((x) => x.id === r.bucket_id && x.user_id === r.user_id);
+    if (!b) return 'That bucket isn’t yours.';
+    if (b.kind === 'rest') return 'The rest of your lists has no lines of its own.';
+    if (before && (before.kind !== r.kind || before.task_id !== r.task_id || before.day !== r.day)) return 'A line keeps its kind, its action and its day.';
+    if (r.archived_at) return null; // putting a line away is always allowed
+    if (b.archived_at) return 'That bucket was put away.';
+    if (r.kind === 'daily') {
+      const t = tables.tasks.find((x) => x.id === r.task_id && x.user_id === r.user_id);
+      if (!t || !t.daily || t.daily.every) return 'That action isn’t a daily one.';
+      if (r.day) return 'A daily line comes back every day.';
+      if (tables.day_bucket_lines.some((x) => x.user_id === r.user_id && x.kind === 'daily' && x.task_id === r.task_id && !x.archived_at && x.id !== r.id)) return 'That daily is already in a bucket.';
+    } else if (r.kind === 'label') {
+      if (!String(r.title || '').trim()) return 'A label needs some words.';
+      if (r.task_id) return 'A label belongs to no card.';
+    } else return 'A line is a daily or a label; cards are the day’s list.';
+    return null;
+  }
   function taskRules(t, before) {
     if (t.daily) {
       if (!['must', 'should', 'could'].includes(t.daily.tier) || (t.daily.every && !['week', 'month', 'quarter', 'year'].includes(t.daily.every))) { t.daily = before ? before.daily || null : null; } // every: 20261107000001, quarter: 20261108000001, year: 20261109000001
@@ -312,7 +409,9 @@
     events: () => ({ notes: '', location: '', url: '', all_day: false, project_id: null, place_id: null, task_id: null, lat: null, lng: null, drive_minutes: null, drive_from: null, source: 'app', archived_at: null }),
     calendars: () => ({ color: '#1D9E75', enabled: true, sort: 0, last_ok_at: null, last_error: null, event_count: null, archived_at: null }),
     user_settings: () => ({ due_minutes: 1020, defer_minutes: 0, planned_minutes: 540, forecast_tag_id: null, distance_place_id: null, timezone: null, review_day: 5, review_minutes: 900, review_notify: true, review_notified_at: null, trigger_hidden: [], trigger_custom: [], purpose: '', purpose_read_at: null, vision: '', vision_year: null, vision_read_at: null, waiting_followup_days: 7, daily_notify: false, daily_minutes: 420, daily_weekdays_only: true, daily_notified_at: null, horizons_quarter_at: null, horizons_year_at: null, horizons_month_at: null, sidebar: {}, matrix_urgent_days: 7, todo_folder: null, folder_shortcut: 'Open in Finder' }),
-    daily_reviews: () => ({ started_at: null, shutdown_at: null, focus: [], carried: [], carried_at: null }),
+    daily_reviews: () => ({ started_at: null, shutdown_at: null, focus: [], carried: [], carried_at: null, buckets: {} }),
+    day_buckets: () => ({ kind: 'lines', six: false, archived_at: null }),
+    day_bucket_lines: () => ({ task_id: null, title: '', day: null, carried_from: null, archived_at: null }),
     slipbox_notes: () => ({ body: '', source: '', source_url: null, kind: 'fleeting', from_task_id: null, reading_task_id: null, processed_at: null, archived_at: null }),
     review_sessions: () => ({ title: 'Full Review', scope: {}, current_item: null, status: 'active', agent_seen_at: null, agent_status: '', finished_at: null }),
     review_items: () => ({ task_id: null, grp: null, priority: false, status: 'pending', decision: null, decided_by: null, note: '', changed: {}, before: [], reviewed_at: null, suggestion: null }),
@@ -333,7 +432,7 @@
     reference_items: () => ({ body: '', topic: '', secret_value: null, project_id: null, archived_at: null }),
     attachments: () => ({ task_id: null, project_id: null, reference_id: null, size: 0, mime: 'application/octet-stream', archived_at: null }),
   };
-  const NO_DELETE = { pairing_codes: 'pairing_codes are archived, not deleted.', tree_links: 'links are archived, not deleted.', daily_ticks: 'ticks are kept.', daily_reviews: 'daily reviews are kept.', checklists: 'checklists are archived, not deleted.', checklist_runs: 'runs are kept.', areas: 'areas are archived, not deleted.', goals: 'goals are achieved or dropped, not deleted.', weekly_reviews: 'reviews are kept.', people: 'people are archived, not deleted.', people_groups: 'groups are archived, not deleted.', task_contacts: 'contacts are kept, not deleted.', reference_items: 'reference items are archived, not deleted.', calendars: 'calendars are archived, not deleted.', events: 'events are archived, not deleted.', project_templates: 'templates are archived, not deleted.', imports: 'imports are kept.', perspectives: 'perspectives are archived, not deleted.', attachments: 'attachments are archived, not deleted.', places: 'places are archived, not deleted.', tasks: 'tasks are archived, not deleted.', projects: 'projects are archived, not deleted.', folders: 'folders are archived, not deleted.' };
+  const NO_DELETE = { pairing_codes: 'pairing_codes are archived, not deleted.', tree_links: 'links are archived, not deleted.', daily_ticks: 'ticks are kept.', daily_reviews: 'daily reviews are kept.', day_buckets: 'buckets are put away, not deleted.', day_bucket_lines: 'lines are put away, not deleted.', checklists: 'checklists are archived, not deleted.', checklist_runs: 'runs are kept.', areas: 'areas are archived, not deleted.', goals: 'goals are achieved or dropped, not deleted.', weekly_reviews: 'reviews are kept.', people: 'people are archived, not deleted.', people_groups: 'groups are archived, not deleted.', task_contacts: 'contacts are kept, not deleted.', reference_items: 'reference items are archived, not deleted.', calendars: 'calendars are archived, not deleted.', events: 'events are archived, not deleted.', project_templates: 'templates are archived, not deleted.', imports: 'imports are kept.', perspectives: 'perspectives are archived, not deleted.', attachments: 'attachments are archived, not deleted.', places: 'places are archived, not deleted.', tasks: 'tasks are archived, not deleted.', projects: 'projects are archived, not deleted.', folders: 'folders are archived, not deleted.' };
 
   // ----- PostgREST-ish filter parsing for .or() strings -----
   function splitTop(s) {
@@ -377,6 +476,8 @@
         if (table === 'tasks') { for (const r of add) { const err = treeGuard(r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'task_waits') { for (const r of add) { const err = waitsGuard(r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'daily_ticks') { for (const r of add) { const err = tickGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'day_buckets') { for (const r of add) { const err = bucketGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'day_bucket_lines') { for (const r of add) { const err = bucketLineGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'tree_links') { for (const r of add) { const err = linkGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'task_contacts') { for (const r of add) { const err = contactGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'goals') { for (const r of add) { if (!['goal', 'milestone', 'destination'].includes(r.kind)) return { data: null, error: { message: 'new row for relation "goals" violates check constraint' } }; } }
@@ -390,6 +491,8 @@
           for (const r of hit) { const trial = { ...r, ...st.payload }; const err = treeGuard(trial); if (err) return { data: null, error: { message: err } }; st.payload = { ...st.payload, project_id: trial.project_id, in_inbox: trial.in_inbox }; }
         }
         if (table === 'daily_ticks') { for (const r of hit) { const err = tickGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'day_buckets') { for (const r of hit) { const err = bucketGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'day_bucket_lines') { for (const r of hit) { const err = bucketLineGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'tree_links') { for (const r of hit) { const err = linkGuard({ ...r, ...st.payload }, r.id); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'task_contacts') { for (const r of hit) { const err = contactGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
         hit.forEach((r) => {
@@ -397,6 +500,7 @@
           Object.assign(r, st.payload, { updated_at: now() });
           if (table === 'user_settings') ['purpose', 'vision'].forEach((k) => { if (r[`${k}_read_at`] && r[`${k}_read_at`] !== before[`${k}_read_at`]) r[k] = String(r[k] || '').replace(/^([ \t]*(?:[-*][ \t]+)?)\[[xX]\]/gm, '$1[ ]'); }); // mirrors user_settings_read_clears (20261102000001)
           if (table === 'projects') { reviewSchedule(r, before); projectStatusChange(r, before.status); }
+          if (table === 'day_buckets' && r.six && !before.six) tables.day_buckets.forEach((x) => { if (x.id !== r.id && x.user_id === r.user_id) x.six = false; }); // one bucket takes Six's cards
           if (table === 'people_groups' && r.archived_at && !before.archived_at) tables.people.forEach((p) => { if (p.group_id === r.id) p.group_id = null; }); // people_groups_archive
           if (table === 'tasks') taskRules(r, before);
           if (table === 'task_contacts') firstAsk(r, before);
@@ -437,14 +541,19 @@
       in(k, vs) { st.filters.push((r) => vs.includes(r[k])); return b; },
       or(expr) { const parts = splitTop(expr).map(cond); st.filters.push((r) => parts.some((f) => f(r))); return b; },
       // window.__mockDelay (ms) imitates a slow network, to see what the app shows while a write is on its way.
-      then(res, rej) { const out = exec(); return (window.__mockDelay ? new Promise((r) => setTimeout(() => r(out), window.__mockDelay)) : Promise.resolve(out)).then(res, rej); },
+      then(res, rej) { const out = exec(); if (st.op !== 'select') touch(); return (window.__mockDelay ? new Promise((r) => setTimeout(() => r(out), window.__mockDelay)) : Promise.resolve(out)).then(res, rej); },
     };
     return b;
   }
 
   const user = { id: uid, email: 'test@localhost' };
-  window.__mock = { reset, get tables() { return tables; }, set tables(v) { tables = v; } };
-  reset();
+  window.__mock = { reset, get tables() { return tables; }, set tables(v) { tables = v; },
+    demoDay: () => { demoDay(); }, // the day-buckets fixture, on top of whatever the tables hold (a suite calls it after reset)
+    get shiftDays() { return shiftMs / 86400000; },
+    jump(days) { if (saveT) clearTimeout(saveT); saveNow(); try { const to = shiftDays + days; if (to) localStorage.setItem(SHIFT, String(to)); else localStorage.removeItem(SHIFT); } catch { /* ignore */ } location.reload(); },
+    startOver() { keeping = false; try { localStorage.removeItem(STORE); localStorage.removeItem(SHIFT); } catch { /* ignore */ } location.reload(); } };
+  if (!restore()) { reset(); demoDay(); }
+  keeping = true; saveNow();
   window.supabase = {
     createClient: () => ({
       from: builder,
@@ -465,6 +574,78 @@
       },
       // Database functions the app calls.
       async rpc(name, args) {
+        touch();
+        // Day buckets: what belongs to one day lives on that day's row (daily_reviews.buckets), changed one
+        // piece at a time so two devices never overwrite each other. Not in the database yet.
+        if (/^bucket_(tick|skip|place|record|carry|uncarry)$/.test(name)) {
+          const day = args.p_day;
+          const fail = (message) => ({ data: null, error: { message } });
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(day || '')) return fail('Which day?');
+          if (day > dayStr(new Date(Date.now() + 86400000))) return fail('That day hasn’t come yet.');
+          const liveBucket = (bid) => tables.day_buckets.find((x) => x.id === bid && x.user_id === uid && !x.archived_at && x.kind === 'lines');
+          let r = tables.daily_reviews.find((x) => x.day === day && x.user_id === uid);
+          const row = () => { if (!r) { r = { ...DEFAULTS.daily_reviews(), id: id(), user_id: uid, day, created_at: now(), updated_at: now() }; tables.daily_reviews.push(r); } return r; };
+          const bk = { of: {}, ticked: [], skipped: {}, record: {}, carried_lines: [], lines_carried_at: null, ...((r && r.buckets) || {}) };
+          const out = () => { row().buckets = bk; r.updated_at = now(); return { data: JSON.parse(JSON.stringify(r)), error: null }; };
+          if (name === 'bucket_tick') {
+            const l = tables.day_bucket_lines.find((x) => x.id === args.p_line && x.user_id === uid);
+            if (!l || l.kind !== 'label') return fail('That line isn’t a label of yours.');
+            if (l.day && l.day !== day) return fail('That label belongs to another day.');
+            if (args.p_on && l.archived_at) return fail('That label was put away.');
+            bk.ticked = args.p_on ? [...new Set([...bk.ticked, l.id])] : bk.ticked.filter((x) => x !== l.id);
+            return out();
+          }
+          if (name === 'bucket_skip') {
+            if (!liveBucket(args.p_bucket)) return fail('That bucket isn’t yours.');
+            bk.skipped = { ...bk.skipped };
+            if (args.p_on) bk.skipped[args.p_bucket] = bk.skipped[args.p_bucket] || now(); else delete bk.skipped[args.p_bucket];
+            return out();
+          }
+          if (name === 'bucket_place') {
+            if (args.p_bucket && !liveBucket(args.p_bucket)) return fail('That bucket isn’t yours.');
+            bk.of = { ...bk.of };
+            for (const tid of args.p_tasks || []) {
+              if (!tables.tasks.some((x) => x.id === tid && x.user_id === uid)) return fail('That card isn’t yours.');
+              if (args.p_bucket) bk.of[tid] = args.p_bucket; else delete bk.of[tid];
+            }
+            return out();
+          }
+          if (name === 'bucket_record') {
+            const rec = args.p_record || {};
+            for (const [bid, v] of Object.entries(rec)) {
+              if (!tables.day_buckets.some((x) => x.id === bid && x.user_id === uid)) return fail('That bucket isn’t yours.');
+              if (!v || !['full', 'skipped', 'open'].includes(v.state)) return fail('A bucket was full, skipped or left open.');
+            }
+            bk.record = rec;
+            return out();
+          }
+          if (name === 'bucket_carry') {
+            row();
+            if (!bk.lines_carried_at) {
+              // One-off labels left unticked on the latest earlier day that had any come over, once each: a label
+              // that already came over and was left again stays behind.
+              const mine = tables.day_bucket_lines.filter((x) => x.user_id === uid && x.kind === 'label' && !x.archived_at && liveBucket(x.bucket_id));
+              const pd = mine.filter((x) => x.day && x.day < day).map((x) => x.day).sort().pop();
+              const prevTicked = pd ? (((tables.daily_reviews.find((x) => x.day === pd && x.user_id === uid) || {}).buckets || {}).ticked || []) : [];
+              const left = pd ? mine.filter((x) => x.day === pd && !x.carried_from && !prevTicked.includes(x.id)) : [];
+              const made = left.map((l) => ({ ...l, id: id(), day, carried_from: l.id, created_at: now(), updated_at: now() }));
+              tables.day_bucket_lines.push(...made);
+              bk.carried_lines = made.map((x) => x.id);
+              // Cards that Six's carry brought keep the bucket they were in.
+              const prev = tables.daily_reviews.filter((x) => x.user_id === uid && x.day < day).sort((a, b) => b.day.localeCompare(a.day))[0];
+              const pof = (prev && prev.buckets && prev.buckets.of) || {};
+              bk.of = { ...bk.of };
+              (r.carried || []).forEach((tid) => { if (!bk.of[tid] && pof[tid] && liveBucket(pof[tid])) bk.of[tid] = pof[tid]; });
+              bk.lines_carried_at = now();
+            }
+            return out();
+          }
+          if (name === 'bucket_uncarry') {
+            tables.day_bucket_lines.forEach((l) => { if (bk.carried_lines.includes(l.id) && !l.archived_at) { l.archived_at = now(); l.updated_at = now(); } });
+            bk.carried_lines = [];
+            return out();
+          }
+        }
         if (name === 'repeat_skip') {
           const t = tables.tasks.find((x) => x.id === args.task_id);
           if (!t || !t.repeat_rule || !R) return { data: null, error: { message: 'Not a repeating action you own.' } };

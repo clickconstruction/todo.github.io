@@ -16,6 +16,7 @@ import { gainOf } from '../gain.js';
 import { titleHtml } from '../rows.js';
 import { rowFor } from './daily.js';
 import { openSixPicker } from '../six-picker.js';
+import { hasBuckets, bucketOfCard } from '../buckets.js';
 
 export const SIX = 6;
 const ORD = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'];
@@ -152,9 +153,12 @@ function redraw() {
 const drawIfDirty = () => { if (S().dirty && location.hash.startsWith('#six')) app.render(); };
 
 // ---------- the screen ----------
-function chips(t, carriedIn) {
+// With day buckets set up, today's rows say which bucket they sit in (the buckets group this same list).
+const bucketChip = (t, which) => { if (which !== 'today' || !hasBuckets()) return ''; const b = bucketOfCard(t.id); return b ? `<span class="chip acc six-bucket" title="Its bucket today">${esc(b.name)}</span>` : ''; };
+function chips(t, carriedIn, which) {
   const out = [];
   const name = projName(t);
+  if (bucketChip(t, which)) out.push(bucketChip(t, which));
   if (name) out.push(`<span class="chip">${esc(name)}</span>`);
   if (t.due_at && isOpen(t)) out.push(`<span class="chip red">${isOverdue(t) ? 'overdue' : new Date(t.due_at) <= endOfDay(dayKey(startOfToday())) ? 'due today' : `due ${esc(fmtDate(t.due_at))}`}</span>`);
   if (t.flagged && isOpen(t)) out.push('<span class="chip">🚩 flagged</span>');
@@ -173,7 +177,7 @@ function gainLine(t) {
 const lit = (id) => (S().flash.has(id) ? ' six-lit' : '');
 function nowCard(t, i, n, carriedIn) {
   return `<section class="six-now${lit(t.id)}" aria-label="Now" data-six-card="${t.id}">
-    <div class="six-now-head"><span class="six-label">Now · ${i + 1} of ${n}</span><span class="row-meta">${chips(t, carriedIn)}</span></div>
+    <div class="six-now-head"><span class="six-label">Now · ${i + 1} of ${n}</span><span class="row-meta">${chips(t, carriedIn, 'today')}</span></div>
     <h2 class="six-now-title" data-task="${t.id}">${titleHtml(t.title)}</h2>
     <p class="six-gain">${gainLine(t)}</p>
     <div class="six-now-btns"><button type="button" class="btn primary" data-six="done" data-id="${t.id}">Done</button><button type="button" class="btn" data-six="bottom" data-id="${t.id}">Not now, to the bottom</button><button type="button" class="btn" data-six="tomorrow" data-id="${t.id}">Tomorrow</button><button type="button" class="btn link" data-task="${t.id}">Edit details</button></div>
@@ -189,7 +193,7 @@ function rowHtml(t, i, n, which, carriedIn) {
   return `<div class="six-row ${open ? '' : 'done'}${lit(t.id)}" data-six-card="${t.id}">
     <button type="button" class="check ${open ? (isOverdue(t) ? 'overdue' : t.flagged ? 'flagged' : '') : dropped ? 'dropped' : 'done'}" data-six="${open ? 'done' : dropped ? 'undrop' : 'reopen'}" data-id="${t.id}" aria-label="${open ? 'Done' : dropped ? 'Dropped; tap to bring it back' : 'Done; tap to reopen'}">${dropped ? '✕' : '✓'}</button>
     <span class="six-num">${i + 1}</span>
-    <div class="row-main" data-task="${t.id}"><div class="row-title">${titleHtml(t.title)}</div><div class="row-meta">${chips(t, carriedIn)}${state}</div>${open ? `<p class="six-gain">${gainLine(t)}</p>` : ''}</div>
+    <div class="row-main" data-task="${t.id}"><div class="row-title">${titleHtml(t.title)}</div><div class="row-meta">${chips(t, carriedIn, which)}${state}</div>${open ? `<p class="six-gain">${gainLine(t)}</p>` : ''}</div>
     ${open ? `<span class="six-ctl"><button type="button" class="six-ib" data-six="up" data-id="${t.id}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button type="button" class="six-ib" data-six="down" data-id="${t.id}" aria-label="Move down" ${i === n - 1 ? 'disabled' : ''}>↓</button><button type="button" class="btn small" data-six="${other}" data-id="${t.id}">${other === 'tomorrow' ? 'Tomorrow' : 'Today'}</button><button type="button" class="six-ib" data-six="remove" data-id="${t.id}" aria-label="Take off the list">×</button></span>` : ''}
   </div>`;
 }
@@ -230,10 +234,14 @@ export function viewSix(arg) {
 // ---------- adding ----------
 // The picker (js/six-picker.js) hands back one or more ids: onto the end of the day's list in that order,
 // off the other day's list if they were there, planned for the day.
-async function addMany(key, ids, { saved } = {}) {
+// `before` is told which cards are about to land, before the list changes (the buckets page places them in
+// their bucket first, so they are never drawn in another, and may answer with the words for the toast).
+// Answers with the cards that landed.
+export async function addMany(key, ids, { saved, before } = {}) {
   const list = listOf(key);
   const fresh = ids.filter((id) => byId(db.tasks, id) && !list.includes(id)).slice(0, Math.max(0, SIX - list.length));
-  if (!fresh.length) { if (list.length >= SIX) toast('Six is the limit'); return; }
+  if (!fresh.length) { if (list.length >= SIX) toast('Six is the limit'); return []; }
+  const said = before ? before(fresh) : null; // it may also say where they went, in its own words
   const otherKey = keyOf(key === keyOf('today') ? 'tomorrow' : 'today');
   const other = listOf(otherKey);
   const moved = fresh.filter((id) => other.includes(id));
@@ -241,20 +249,23 @@ async function addMany(key, ids, { saved } = {}) {
   if (moved.length) put(otherKey, other.filter((id) => !moved.includes(id)));
   flash(...fresh);
   const lead = saved === undefined ? 'A' : `Saved${saved ? ` to ${saved}` : ''} · a`; // a card made from the picker's search
-  toast(fresh.length === 1 ? `${lead}dded as the ${ORD[list.length]}` : `${lead}dded ${fresh.length}${moved.length ? ` · ${moved.length} moved from ${otherKey === keyOf('today') ? 'today' : 'tomorrow'}` : ''}`);
+  toast(said ? `${saved === undefined ? '' : `Saved${saved ? ` to ${saved}` : ''} · `}${said}` : fresh.length === 1 ? `${lead}dded as the ${ORD[list.length]}` : `${lead}dded ${fresh.length}${moved.length ? ` · ${moved.length} moved from ${otherKey === keyOf('today') ? 'today' : 'tomorrow'}` : ''}`);
   app.render();
   await Promise.all([save(key), moved.length ? save(otherKey) : null, ...fresh.map((id) => planFor(byId(db.tasks, id), key))]);
+  return fresh;
 }
+// A day's list set whole (the buckets page: a card taken off, or the list put in bucket order).
+export async function setList(key, focus) { put(key, focus); await save(key); }
 
 // A card typed into the picker that doesn't exist yet (the line as the picker read it: title, project,
 // tags, due, gain): saved as Capture saves it, already planned for the day, then added after any ticked ones.
 // With no project and no tags it is in the Inbox, to clarify later.
-async function createAndAdd(key, a, ids) {
+export async function createAndAdd(key, a, ids, opts = {}) {
   const row = await capture(a.title, { planned_at: atDefaultTime(dayOf(key), 'planned_at').toISOString(), in_inbox: !a.project && !a.tags.length,
     ...(a.project ? { project_id: a.project.id } : {}), ...(a.due ? { due_at: atDefaultTime(new Date(`${a.due}T12:00:00`), 'due_at').toISOString() } : {}), ...(a.gain ? { gain: a.gain } : {}) });
-  if (!row) return; // offline: capture keeps it for later and says so
+  if (!row) return []; // offline: capture keeps it for later and says so
   if (a.tags.length) await setLinks('task_tags', 'taskTags', 'task_id', row.id, a.tags.map((x) => x.id));
-  await addMany(key, [...ids, row.id], { saved: a.project ? a.project.name : a.tags.length ? '' : 'Inbox' });
+  return addMany(key, [...ids, row.id], { ...opts, saved: a.project ? a.project.name : a.tags.length ? '' : 'Inbox' });
 }
 
 // ---------- actions and keys ----------

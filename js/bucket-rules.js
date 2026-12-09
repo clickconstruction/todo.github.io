@@ -1,0 +1,80 @@
+// Day buckets: the gate. A day is an ordered row of buckets, each pouring into the next. No imports, so the
+// MCP Worker can share it (as it shares js/daily-rules.js).
+//
+// A bucket is full when every line asked of it today is ticked. Only the first bucket that is neither full
+// nor skipped is open; the ones after it are locked. "Not today" skips the open bucket: it is recorded as
+// skipped, never as full, and the next one opens. A bucket with no lines today is not full either: there is
+// nothing to finish, so it waits for a line or for "Not today". The last bucket (kind 'rest') is the rest of
+// the lists: it has no lines, is never full, and is open once everything above it is full or skipped.
+//
+// The gate governs the buckets page and the gauge only. Ticks made anywhere else still count, so a locked
+// bucket can show "1 of 3"; it stays locked until its turn, and is passed at once if it is already full.
+
+// buckets: [{ id, name, kind: 'lines' | 'rest', skipped: bool, lines: [{ ticked: bool, off?: bool }] }], in order.
+// A line that is `off` (a dropped card) is not asked for: it counts neither as done nor as left.
+// → { rows: [{ id, name, kind, state, done, total }], openId, through }
+//   state: 'full' | 'skipped' | 'open' | 'empty' | 'locked' | 'rest' (the rest bucket, reached) | 'later' (not yet)
+export function gate(buckets) {
+  let openId = null;
+  let passed = true; // everything so far is full or skipped
+  const rows = (buckets || []).map((b) => {
+    const asked = (b.lines || []).filter((l) => !l.off);
+    const total = asked.length;
+    const done = asked.filter((l) => l.ticked).length;
+    let state;
+    if (b.kind === 'rest') { state = passed ? 'rest' : 'later'; if (passed && openId === null) openId = b.id; passed = false; }
+    else if (!passed) state = 'locked';
+    else if (total > 0 && done === total) state = 'full';
+    else if (b.skipped) state = 'skipped';
+    else { state = total ? 'open' : 'empty'; openId = b.id; passed = false; }
+    return { id: b.id, name: b.name, kind: b.kind === 'rest' ? 'rest' : 'lines', state, done, total };
+  });
+  // A skipped bucket whose lines all got ticked later is full: it was filled, and the record says so.
+  const through = rows.some((r) => r.state === 'rest');
+  return { rows, openId, through };
+}
+
+// May a line of this bucket be ticked on the buckets page? Not while it is locked.
+export const canTick = (state) => state === 'open' || state === 'full' || state === 'skipped' || state === 'empty';
+
+// The day's record: one entry per bucket with lines. A day says of each bucket that it was full, skipped
+// or left open (locked, empty and still filling all read "open": it was not finished).
+export function recordOf(rows) {
+  const out = {};
+  (rows || []).forEach((r) => {
+    if (r.kind === 'rest') return;
+    out[r.id] = { name: r.name, state: r.state === 'full' ? 'full' : r.state === 'skipped' ? 'skipped' : 'open', done: r.done, total: r.total };
+  });
+  return out;
+}
+export const sameRecord = (a, b) => JSON.stringify(a || {}) === JSON.stringify(b || {});
+
+// One bucket over the days before today: [{ day, state: 'full' | 'skipped' | 'open' | 'none' }], oldest first.
+// records: { 'YYYY-MM-DD': record } ; days: the day keys to look at, oldest first.
+export const history = (records, bucketId, days) => days.map((day) => { const r = (records[day] || {})[bucketId]; return { day, state: r ? r.state : 'none' }; });
+// "full 5 of the last 7 days", counting only days that have a record; '' when there is none yet.
+export function tallyLine(hist) {
+  const kept = hist.filter((d) => d.state !== 'none');
+  if (!kept.length) return '';
+  const full = kept.filter((d) => d.state === 'full').length;
+  const skipped = kept.filter((d) => d.state === 'skipped').length;
+  return `full ${full} of the last ${kept.length} day${kept.length === 1 ? '' : 's'}${skipped ? ` · skipped ${skipped}` : ''}`;
+}
+
+// Where a card with no bucket of its own lands: the bucket marked for Six's cards, else the first with lines.
+export const sixBucket = (buckets) => (buckets || []).find((b) => b.kind !== 'rest' && b.six) || (buckets || []).find((b) => b.kind !== 'rest') || null;
+
+// The day's cards in bucket order (so Six's "first, then second" agrees with the buckets), each bucket's
+// cards keeping the order they had. focus: [task ids]; of: { task id: bucket id }; buckets: in order.
+export function groupFocus(focus, of, buckets) {
+  const fallback = sixBucket(buckets);
+  const place = (id) => { const i = (buckets || []).findIndex((b) => b.kind !== 'rest' && b.id === (of || {})[id]); return i >= 0 ? i : fallback ? buckets.indexOf(fallback) : 0; };
+  return (focus || []).map((id, i) => ({ id, i, p: place(id) })).sort((a, b) => a.p - b.p || a.i - b.i).map((x) => x.id);
+}
+
+export const DEFAULT_BUCKETS = [
+  { name: 'Keep me level', kind: 'lines' },
+  { name: 'Must happen today', kind: 'lines', six: true },
+  { name: 'Move one project', kind: 'lines' },
+  { name: 'Everything else', kind: 'rest' },
+];

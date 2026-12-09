@@ -38,6 +38,7 @@ import { noticeEmailPeople } from './views/capture.js';
 import { checklistAction, checklistChange } from './views/checklists.js';
 import { dailyAction, dailySubmit } from './views/daily.js';
 import { sixAction, sixKey } from './views/six.js';
+import { bucketsAction } from './views/buckets.js';
 import { sheetsAction, sheetsChange, sheetsSubmit } from './views/sheets.js';
 import { settleAction, settleKey } from './views/settle.js';
 import { fullReviewAction, fullReviewChange, fullReviewKey, startFullReview, activeSession, quickReview } from './views/fullreview.js';
@@ -214,6 +215,7 @@ const CLICKS = [
   ['[data-ck]', (el, e) => { e.stopPropagation(); checklistAction(el); }],
   ['[data-daily]', (el, e) => { e.stopPropagation(); dailyAction(el); }],
   ['[data-six]', (el, e) => { e.stopPropagation(); sixAction(el); }],
+  ['[data-bk]', (el, e) => { e.stopPropagation(); if (!el.disabled) bucketsAction(el); }],
   ['[data-sheet], [data-debrief]', (el, e) => { e.stopPropagation(); sheetsAction(el, e); }],
   ['[data-settle]', (el, e) => { e.stopPropagation(); if (!el.disabled) settleAction(el); }],
   ['[data-fr]', (el, e) => { if (e.target.closest && e.target.closest('a[href]')) return; e.stopPropagation(); fullReviewAction(el, e); }], // a link inside a row is just a link

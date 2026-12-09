@@ -4,9 +4,10 @@
 // Phones keep the tab bar; everything else is in the More sheet, in the same groups (hidden views too).
 import { db, app, $, esc, openSheet, run, sb, syncRow, toast } from './state.js';
 import { saveSettings } from './prefs.js';
+import { miniHtml } from './buckets.js';
 
 export const GROUPS = [
-  ['do', 'Do', [['six', '6️⃣', 'Six'], ['forecast', '📅', 'Forecast'], ['now', '▶️', 'What now?'], ['matrix', '🔲', 'Matrix'], ['flagged', '🚩', 'Flagged'], ['nearby', '📍', 'Nearby']]],
+  ['do', 'Do', [['buckets', '🪣', 'Day buckets'], ['six', '6️⃣', 'Six'], ['forecast', '📅', 'Forecast'], ['now', '▶️', 'What now?'], ['matrix', '🔲', 'Matrix'], ['flagged', '🚩', 'Flagged'], ['nearby', '📍', 'Nearby']]],
   ['organize', 'Organize', [['projects', '🗂️', 'Projects'], ['tags', '🏷️', 'Tags'], ['perspectives', '🔭', 'Perspectives'], ['checklists', '☑️', 'Checklists']]],
   ['lists', 'Lists', [['added', '🕓', 'Last added'], ['waiting', '⏳', 'Waiting For'], ['someday', '💭', 'Someday/Maybe'], ['tickler', '📆', 'Tickler'], ['events', '🗓️', 'Events'], ['reference', '🗄️', 'Reference'], ['reading', '📚', 'Reading & watching'], ['slipbox', '🗃️', 'Slipbox']]],
   ['reflect', 'Reflect', [['full', '🃏', 'Full Review'], ['daily', '☀️', 'Daily review'], ['weekly', '🧭', 'Weekly Review'], ['horizons', '🏔️', 'Horizons']]],
@@ -49,7 +50,8 @@ export function applySidebar() {
     // Collapsed: what still needs you (counts on the action badges, a dot for a due review).
     const badges = [...list.querySelectorAll('a:not(.nav-hidden) .badge:not(.quiet):not(.persp)')].map((b) => b.textContent.trim()).filter(Boolean);
     const n = badges.filter((x) => /^\d+$/.test(x)).reduce((s, x) => s + Number(x), 0);
-    head.querySelector('.nav-sum').innerHTML = isShut && (n || badges.length) ? `<b class="badge ${g === 'reflect' ? 'review' : g === 'lists' ? 'due' : ''}">${n || '•'}</b>` : '';
+    const day = isShut && g === 'do' && !hidden.includes('buckets') ? miniHtml() : ''; // the day's buckets, in a word
+    head.querySelector('.nav-sum').innerHTML = `${day}${isShut && (n || badges.length) ? `<b class="badge ${g === 'reflect' ? 'review' : g === 'lists' ? 'due' : ''}">${n || '•'}</b>` : ''}`;
     head.title = isShut ? `Show ${items.map((x) => x[2]).join(', ')}` : '';
   });
 }

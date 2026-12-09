@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -65,6 +65,109 @@ export async function run({ only } = {}) {
   const failed = results.filter((r) => !r.ok);
   console.log(`smoke: ${results.length - failed.length}/${results.length} passed`, failed);
   return { passed: results.length - failed.length, total: results.length, failed, results };
+}
+
+// Day buckets: the gate's rules (js/bucket-rules.js), then a day tried by hand on the mock's fixture: the gauge
+// on every page, ticks from either place, the lock, Not today, the record, yesterday's leftovers and Customize.
+async function dayBuckets(check) {
+  const R = await import('/js/bucket-rules.js');
+  const L = (...ticks) => ticks.map((x) => (x === 'off' ? { ticked: false, off: true } : { ticked: !!x }));
+  const day = (...b) => [...b.map((x, i) => ({ id: `b${i + 1}`, name: `B${i + 1}`, kind: 'lines', ...x })), { id: 'rest', name: 'Rest', kind: 'rest', lines: [] }];
+  const states = (g) => g.rows.map((r) => r.state).join(',');
+  let g = R.gate(day({ lines: L(1, 0) }, { lines: L(0) }, { lines: L(0) }));
+  check('rules: the first bucket that is not full is open, the rest are locked', states(g) === 'open,locked,locked,later' && g.openId === 'b1' && !g.through, states(g));
+  g = R.gate(day({ lines: L(1, 1) }, { lines: L(0) }, { lines: L(0) }));
+  check('rules: a full bucket opens the next', states(g) === 'full,open,locked,later' && g.openId === 'b2', states(g));
+  g = R.gate(day({ lines: L(1, 0), skipped: true }, { lines: L(0) }, { lines: L(0) }));
+  check('rules: Not today is skipped, never full, and opens the next', states(g) === 'skipped,open,locked,later' && R.recordOf(g.rows).b1.state === 'skipped', states(g));
+  g = R.gate(day({ lines: L(1, 1), skipped: true }, { lines: L(0) }));
+  check('rules: a skipped bucket filled after all reads full', g.rows[0].state === 'full', states(g));
+  g = R.gate(day({ lines: [] }, { lines: L(1) }));
+  check('rules: a bucket with nothing in it is not full and holds the gate', states(g) === 'empty,locked,later' && g.openId === 'b1', states(g));
+  g = R.gate(day({ lines: L(1, 0) }, { lines: L(1, 1) }, { lines: L(0) }));
+  check('rules: a later bucket ticked elsewhere stays locked until its turn', states(g) === 'open,locked,locked,later' && g.rows[1].done === 2, states(g));
+  g = R.gate(day({ lines: L(1, 1) }, { lines: L(1, 1) }, { lines: L(0) }));
+  check('rules: …and is passed at once when its turn comes', states(g) === 'full,full,open,later' && g.openId === 'b3', states(g));
+  g = R.gate(day({ lines: L(1) }, { lines: L(1, 'off') }, { lines: L(0), skipped: true }));
+  check('rules: a dropped card is not asked for; with all full or skipped the rest is open', states(g) === 'full,full,skipped,rest' && g.through && g.openId === 'rest' && g.rows[1].total === 1, states(g));
+  const rec = R.recordOf(R.gate(day({ lines: L(1) }, { lines: L(0, 1) }, { lines: L(1) })).rows);
+  check('rules: the record says full, or left open (a locked bucket was not finished); the rest has none', rec.b1.state === 'full' && rec.b2.state === 'open' && rec.b3.state === 'open' && rec.b3.done === 1 && !rec.rest, JSON.stringify(rec));
+  const hist = R.history({ d1: { b1: { state: 'full' } }, d2: { b1: { state: 'skipped' } }, d4: { b1: { state: 'full' } } }, 'b1', ['d1', 'd2', 'd3', 'd4']);
+  check('rules: the line counts the days that have a record', R.tallyLine(hist) === 'full 2 of the last 3 days · skipped 1' && hist[2].state === 'none' && R.tallyLine(R.history({}, 'b1', ['d1'])) === '', R.tallyLine(hist));
+  check('rules: the day’s cards go in bucket order, a card with no bucket where Six’s land', R.groupFocus(['a', 'b', 'c', 'd'], { a: 'b3', c: 'b1' }, day({}, { six: true }, {})).join() === 'c,b,d,a', R.groupFocus(['a', 'b', 'c', 'd'], { a: 'b3', c: 'b1' }, day({}, { six: true }, {})).join());
+
+  // ----- the plain seed: no buckets yet -----
+  const { app } = await import('/js/state.js');
+  const { loadAll } = await import('/js/data.js');
+  const { __resetBuckets } = await import('/js/buckets.js');
+  const until = async (fn, ms = 3000) => { for (let i = 0; i < ms / 50 && !fn(); i++) await wait(50); return fn(); };
+  const t = T();
+  const gauge = () => $('a[data-nav="buckets"]');
+  const rows = () => $$('.gz-row', gauge()).map((e) => `${e.className.replace('gz-row ', '').replace(/ (poured|opening)/g, '')}|${e.innerText.replace(/\s+/g, ' ').trim()}`);
+  const bk = (id) => $(`.bk[data-bucket="${id}"]`);
+  const today = () => t.daily_reviews.find((r) => r.day === new Date().toLocaleDateString('sv'));
+  __resetBuckets(); app.settings.six_evening_minutes = 1439;
+  check('no buckets yet: the sidebar shows a plain link, first in Do', !!gauge() && !gauge().classList.contains('nav-gauge') && has('a[data-nav="buckets"]', 'day buckets') && gauge().nextElementSibling.dataset.nav === 'six');
+  await go('#buckets');
+  check('no buckets yet: the page offers to set up four', !!$('[data-bk="setup"]') && has('#view', 'each pouring into the next'));
+  $('[data-bk="setup"]').click(); await until(() => !!bk(t.day_buckets[0] && t.day_buckets[0].id));
+  check('set up: four buckets, the last is the rest of the lists, the second takes Six’s cards', t.day_buckets.length === 4 && t.day_buckets[3].kind === 'rest' && t.day_buckets[1].six && $$('.bk').length === 4 && $$('.gz-row', gauge()).length === 4, t.day_buckets.map((b) => b.name).join());
+  check('set up: an empty bucket is open but not full, and says so', $$('.bk')[0].classList.contains('empty') && has('.bk.on', 'nothing in here today', 'not today'), $$('.bk')[0].className);
+
+  // ----- a day tried by hand -----
+  window.__mock.reset(); window.__mock.demoDay(); __resetBuckets();
+  const tb = T();
+  const todayRow = () => tb.daily_reviews.find((r) => r.day === new Date().toLocaleDateString('sv'));
+  await loadAll(); await go('#inbox');
+  await until(() => !!(todayRow().buckets || {}).lines_carried_at && $$('.gz-row', gauge()).length === 4);
+  check('the gauge is in the sidebar on any page: four stepped rows, the open one marked, the rest locked', rows().length === 4 && /^open on\|.*keep me level 2 of 3/i.test(rows()[0]) && /^locked\|/.test(rows()[1]) && /^locked\|/.test(rows()[2]) && /^later\|/.test(rows()[3]) && parseFloat(getComputedStyle($$('.gz-row', gauge())[2]).marginLeft) > parseFloat(getComputedStyle($$('.gz-row', gauge())[1]).marginLeft), rows().join(' / '));
+  check('the gauge names what is next in the open bucket and opens the page', has('.gz-next', 'next: lunch away from the desk') && gauge().getAttribute('href') === '#buckets' && /keep me level: filling, 2 of 3/i.test($('.gz', gauge()).getAttribute('aria-label')));
+  check('yesterday’s leftovers came over once: the open card to the day’s list in its bucket, the unticked one-off label as a new line', todayRow().focus[0] === 't11' && todayRow().buckets.of.t11 === 'bk2' && tb.day_bucket_lines.filter((l) => l.carried_from === 'ln4' && l.day === todayRow().day).length === 1 && !tb.day_bucket_lines.some((l) => l.carried_from === 'ln5'), JSON.stringify(todayRow().buckets.of));
+  await go('#buckets');
+  check('the page: a notice with Undo, the buckets stepped further in, a locked one dimmed with its lines', has('.six-carried', '1 card and 1 label came over from yesterday') && !!$('[data-bk="uncarry"]') && bk('bk1').classList.contains('on') && bk('bk2').classList.contains('locked') && $$('.bk-line', bk('bk2')).length === 4 && parseFloat(getComputedStyle(bk('bk2')).marginLeft) > parseFloat(getComputedStyle(bk('bk1')).marginLeft) && has('.bk[data-bucket="bk2"]', 'opens after “keep me level”'), bk('bk2').className);
+  check('the record: one line per bucket from the days before', has('.bk[data-bucket="bk1"] .bk-hist', 'full 5 of the last 7 days · skipped 1') && $$('.bk-dot', bk('bk1')).length === 7);
+  const lockedTick = $('[data-bk="tick"]', bk('bk2')); lockedTick.click(); await wait(120);
+  check('a locked line is not ticked, and the press says why', !(todayRow().buckets.ticked || []).length && has('#toast', 'locked until “keep me level” is full') && lockedTick.getAttribute('aria-disabled') === 'true', text('#toast'));
+  // a label's tick is the day's own; the bucket fills and the next opens
+  $('[data-bk="tick"][data-id="ln3"]', bk('bk1')).click(); await wait(200);
+  check('ticking the last line fills the bucket and opens the next (with the pour marked)', todayRow().buckets.ticked.includes('ln3') && bk('bk1').classList.contains('full') && bk('bk2').classList.contains('on') && bk('bk2').classList.contains('opening') && !!$('.bk-spout.pouring') && /^full/.test(rows()[0]) && /^open on/.test(rows()[1]), rows().join(' / '));
+  await until(() => ((todayRow().buckets.record || {}).bk1 || {}).state === 'full', 2000);
+  check('the day’s record follows: full, and the others left open', todayRow().buckets.record.bk1.state === 'full' && todayRow().buckets.record.bk2.state === 'open' && todayRow().buckets.record.bk3.state === 'open', JSON.stringify(todayRow().buckets.record));
+  // the same checkbox as Today: un-tick a daily there and the bucket is open again here
+  await go('#forecast'); $('[data-dly-tick="dl1"]').click(); await wait(200);
+  check('a daily is one checkbox: un-ticked in Forecast → Today, its bucket is open again and the next is locked', tb.daily_ticks.find((x) => x.task_id === 'dl1' && x.day === todayRow().day).state === 'cleared' && /^open on\|.*2 of 3/.test(rows()[0]) && /^locked/.test(rows()[1]) && !$('.gz-row.opening, .gz-row.poured'), rows().join(' / '));
+  await go('#buckets'); $('[data-bk="tick"][data-id="ln1"]', bk('bk1')).click(); await wait(250);
+  check('…and ticked here, it is ticked there', tb.daily_ticks.find((x) => x.task_id === 'dl1' && x.day === todayRow().day).state === 'done' && bk('bk1').classList.contains('full'));
+  // Not today
+  check('only the open bucket offers Not today', $$('[data-bk="skip"]').length === 1 && !!$('[data-bk="skip"]', bk('bk2')));
+  $('[data-bk="skip"]', bk('bk2')).click(); await wait(200);
+  check('Not today: skipped (not full), the next opens, and it can be taken back', !!todayRow().buckets.skipped.bk2 && bk('bk2').classList.contains('skipped') && !bk('bk2').classList.contains('full') && bk('bk3').classList.contains('on') && !!$('[data-bk="unskip"]', bk('bk2')) && /^skipped/.test(rows()[1]), rows().join(' / '));
+  await until(() => todayRow().buckets.record.bk2.state === 'skipped', 2000);
+  check('the record says skipped', todayRow().buckets.record.bk2.state === 'skipped' && todayRow().buckets.record.bk2.done === 0);
+  // a label, added in a sheet; a line moved; nothing deleted
+  $('[data-bk="add-label"]', bk('bk3')).click(); await until(() => $('#sheet2').open);
+  $('#sheet2 [name=title]').value = 'Clear the desk first'; $('#sheet2 form').requestSubmit(); await until(() => has('.bk[data-bucket="bk3"]', 'clear the desk first'));
+  const made = tb.day_bucket_lines.find((l) => l.title === 'Clear the desk first');
+  check('a label: a plain line for today, in no card', !!made && made.kind === 'label' && made.day === todayRow().day && !made.task_id && bk('bk3').querySelectorAll('.bk-line').length === 2 && has('.bk[data-bucket="bk3"]', 'today only'));
+  $(`[data-bk="line"][data-id="${made.id}"]`).click(); await until(() => $('#sheet2').open);
+  $('#sheet2 [data-out]').click(); await until(() => !has('.bk[data-bucket="bk3"]', 'clear the desk first'));
+  const del = await window.sb.from('day_bucket_lines').delete().eq('id', made.id);
+  check('taking a label out puts it away (kept), with Undo; the database refuses a delete', !!tb.day_bucket_lines.find((l) => l.id === made.id).archived_at && has('#toast', 'label put away', 'undo') && !!del.error, del.error && del.error.message);
+  // a card: done here is done everywhere; the last bucket full means through
+  $('[data-bk="tick"][data-id="t4"]', bk('bk3')).click(); await until(() => bk('bk3') && bk('bk3').classList.contains('full'));
+  check('a card ticked here is completed; with every bucket full or skipped the rest of the lists is open', !!tb.tasks.find((x) => x.id === 't4').completed_at && bk('bk4').classList.contains('rest') && bk('bk4').classList.contains('on') && has('.bk[data-bucket="bk4"]', 'you are through today’s buckets') && has('.view-sub', 'through') && /^rest on\|.*open/.test(rows()[3]), rows().join(' / '));
+  // the day's cards are Six's list
+  window.__sixPollMs = 150; // Six polls while it is open; a slow poll left running would be the six suite's poll too
+  await go('#six');
+  check('Six shows the same cards, each with its bucket', $$('[data-six-card]').length === todayRow().focus.length && has('[data-six-card="t3"]', 'must happen today') && has('[data-six-card="t4"]', 'move one project'));
+  // Undo the carry
+  await go('#buckets'); $('[data-bk="uncarry"]').click(); await until(() => !$('.six-carried') && !todayRow().focus.includes('t11') && !!tb.day_bucket_lines.find((l) => l.carried_from === 'ln4').archived_at);
+  check('Undo takes yesterday’s leftovers back off today: the card off the list, the label put away, not deleted', !todayRow().focus.includes('t11') && !!tb.day_bucket_lines.find((l) => l.carried_from === 'ln4').archived_at && !!todayRow().carried_at && !!todayRow().buckets.lines_carried_at);
+  // Customize hides it
+  app.settings = { ...app.settings, sidebar: { hidden: ['buckets'] } }; (await import('/js/router.js')).render(); await wait(50);
+  check('Customize → Hide takes the gauge out of the sidebar', gauge().classList.contains('nav-hidden') && getComputedStyle(gauge()).display === 'none');
+  app.settings = { ...app.settings, sidebar: {} }; __resetBuckets();
+  await wait(350); window.__sixPollMs = 0; // the poll has seen the page is no longer Six and stopped
 }
 
 const key = (k) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
@@ -2058,9 +2161,9 @@ async function sidebar(check) {
   check('hide Nearby: gone from the sidebar, saved to the account', $('[data-nav="nearby"]').classList.contains('nav-hidden') && T().user_settings[0].sidebar.hidden.includes('nearby'));
   $('#sheet [data-nav-move="flagged"][data-dir="-1"]').click(); await until(() => ((T().user_settings[0] || {}).sidebar?.order || {}).do);
   await until(() => T().user_settings[0].sidebar.order.do.indexOf('flagged') < T().user_settings[0].sidebar.order.do.indexOf('matrix'));
-  $('#sheet [data-nav-move="flagged"][data-dir="-1"]').click(); await until(() => T().user_settings[0].sidebar.order.do[2] === 'flagged');
+  $('#sheet [data-nav-move="flagged"][data-dir="-1"]').click(); await until(() => T().user_settings[0].sidebar.order.do[3] === 'flagged');
   const o2 = $$('.nav-group[data-group="do"] [data-nav]').map((a) => a.dataset.nav);
-  check('▲ moves Flagged above What now? (Six and Forecast stay first)', o2.indexOf('flagged') < o2.indexOf('now') && o2[0] === 'six' && T().user_settings[0].sidebar.order.do[2] === 'flagged', o2.join());
+  check('▲ moves Flagged above What now? (Day buckets, Six and Forecast stay first)', o2.indexOf('flagged') < o2.indexOf('now') && o2.slice(0, 3).join() === 'buckets,six,forecast' && T().user_settings[0].sidebar.order.do[3] === 'flagged', o2.join());
   const pin = $('#sheet [data-nav-pin="psB"]'); pin.checked = true; pin.dispatchEvent(new Event('change', { bubbles: true }));
   await until(() => T().perspectives.find((x) => x.id === 'psB').pinned);
   check('pin a perspective: it joins Do', has('.nav-group[data-group="do"]', 'errands run'));
