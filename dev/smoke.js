@@ -1339,9 +1339,21 @@ async function treeCanvas(check) {
   node('task:tx1').click(); await wait(60);
   $('[data-tb="take-off"]').click(); await until(() => !node('task:tx1'));
   check('Take off this tree archives the placement and keeps the link', !!t.tree_items.find((x) => x.item_id === 'tx1').archived_at && t.task_waits.some((x) => x.task_id === 'tx2' && x.waits_for === 'tx1') && has('#toast', 'off this tree', 'undo'));
+  // what an item needs still counts when that is not on this tree
+  node('task:tx2').click(); await wait(60);
+  $('[data-tb="take-off"]').click(); await until(() => !node('task:tx2'));
+  check('what an item needs still locks it when that is taken off this tree, and it says so', node('task:tx3').classList.contains('tb-locked') && has('[data-tb-node="task:tx3"]', 'needs pick a trailer size') && !!$('[data-tb-node="task:tx3"] .tb-away'), text('[data-tb-node="task:tx3"]'));
+  node('task:tx3').click(); await wait(60);
+  check('its chip offers to add it back to this tree', !!$('[data-tb-bar] [data-tb="bring"]'));
+  // Enter on one of the tree's buttons is the button's, not the app's "open the selected row"
+  $('#toast').hidden = true; $('#toast').textContent = '';
+  $('[data-tb="pick"][data-dir="before"]').focus(); key('Enter'); await wait(60);
+  check('Enter on a button of the bar is left to the button', !has('#toast', 'select an item first'), text('#toast'));
+  document.activeElement.blur();
+  $('[data-tb="deselect"]').click(); await wait(60);
   // the database's side of the rules (the mock stands in for the triggers)
   const { sb } = await import('/js/state.js');
-  const twice = await sb.from('tree_items').insert({ tree_id: 'trA', stage_id: 'trAs2', item_kind: 'task', item_id: 'tx2', row: 9 }).select();
+  const twice = await sb.from('tree_items').insert({ tree_id: 'trA', stage_id: 'trAs2', item_kind: 'task', item_id: 'tx3', row: 9 }).select();
   const wrong = await sb.from('tree_items').insert({ tree_id: 'trA', stage_id: 'trBs1', item_kind: 'task', item_id: 't1', row: 0 }).select();
   const gone = await sb.from('trees').delete().eq('id', 'trA');
   const full = await sb.from('tree_stages').update({ archived_at: new Date().toISOString() }).eq('id', 'trAs2').select();

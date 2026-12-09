@@ -685,7 +685,9 @@ function openItem(key) {
 // Enter or Space on an item selects it (or picks it, while a link is being picked); Shift + an arrow moves it,
 // an arrow alone walks to the item beside it; Delete removes a selected link; Escape backs out one step.
 export function boardKey(e) {
-  if (!$('[data-tb-board]') || e.metaKey || e.ctrlKey || e.altKey) return false;
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  // On the list of trees too, Enter on a tree or a button opens or presses it (the app's Enter is "open the selected row").
+  if (!$('[data-tb-board]')) return !!$('.tb-trees') && e.key === 'Enter' && !!document.activeElement.closest('.tb-trees a, .tb-trees button, .view-head a, .view-head button');
   const t = currentTree();
   if (!t || $('#sheet2').open) return false;
   if (e.key === 'Escape') {
@@ -695,6 +697,9 @@ export function boardKey(e) {
     return false;
   }
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return false;
+  // Enter or Space on one of the tree's own buttons (the bar, a menu, a stage's name) presses that button: the
+  // app's shortcuts stay out of it, or Enter would ask for a selected row instead of pressing "Comes before…".
+  if ((e.key === 'Enter' || e.key === ' ') && document.activeElement.closest('[data-tb-board] button, [data-tb-board] summary, [data-tb-board] a, .view-head button, .view-head summary')) return true;
   if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel && S.sel.t === 'link') { e.preventDefault(); const edge = edgeById(boardOf(t), S.sel.id); if (edge && !edge.dash) unlink(edge.id); return true; }
   const el = document.activeElement.closest && document.activeElement.closest('.tb-node');
   if (!el || document.activeElement !== el) return false;
@@ -731,6 +736,7 @@ document.addEventListener('pointerdown', (e) => {
 function beginDrag(e) {
   S.drag = { ...armed, target: null, px: e.clientX, py: e.clientY };
   S.hover = null; hoverWant = null;
+  S.drag.auto = setInterval(autoScroll, 16);
   if (S.pick) S.pick = null;
   if (S.drag.t === 'move') {
     const src = nodeEl(S.drag.key);
@@ -773,7 +779,6 @@ function track() {
       const addBtn = [...canvas.querySelectorAll('.tb-add')].find((b) => (b.style.gridColumnStart || b.style.gridColumn.split('/')[0].trim()) === col);
       if (addBtn) { d.target = { stage: addBtn.dataset.stage, row: Number(addBtn.dataset.row) }; addBtn.classList.add('tb-drop'); }
     }
-    const sc = $('[data-tb-scroll]'); if (sc) { const r = sc.getBoundingClientRect(); if (d.px > r.right - 48) sc.scrollLeft += 14; else if (d.px < r.left + 48) sc.scrollLeft -= 14; }
     return;
   }
   const over = under.find((el) => el.classList && el.classList.contains('tb-node') && el.dataset.tbNode !== d.key);
@@ -794,6 +799,19 @@ function track() {
   tp.style.transform = `translate(${Math.min(d.px + 14, window.innerWidth - 300)}px, ${d.py + 18}px)`;
   tp.hidden = false;
 }
+// Held near an edge, a drag (a move or a connect) scrolls the canvas sideways and the page up or down, for as
+// long as it is held there, and what is under the pointer is read again as things slide past.
+function autoScroll() {
+  const d = S.drag; const sc = $('[data-tb-scroll]');
+  if (!d || !sc) return;
+  const r = sc.getBoundingClientRect(); const page = document.scrollingElement;
+  const dx = d.px > r.right - 48 ? 12 : d.px < r.left + 48 ? -12 : 0;
+  const dy = d.py > window.innerHeight - 56 ? 12 : d.py < 56 ? -12 : 0;
+  const was = [sc.scrollLeft, page.scrollTop];
+  if (dx) sc.scrollLeft += dx;
+  if (dy) page.scrollTop += dy;
+  if (sc.scrollLeft !== was[0] || page.scrollTop !== was[1]) track();
+}
 function onMove(e) {
   if (!armed) return;
   if (!S.drag) { if (Math.hypot(e.clientX - armed.x, e.clientY - armed.y) < 6) return; beginDrag(e); }
@@ -806,6 +824,7 @@ function endDrag(cancelled) {
   window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onCancel);
   armed = null;
   if (!d) return null;
+  clearInterval(d.auto);
   if (d.ghost) d.ghost.remove();
   tip().hidden = true;
   const temp = $('.tb-temp'); if (temp) temp.setAttribute('hidden', '');

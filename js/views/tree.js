@@ -21,7 +21,16 @@ const placedItems = () => (db.treeItems || []).filter(live).map((x) => ({ kind: 
 // "Waits for" between two of them is read as a requirement (js/tree-rules.js).
 const linkedCards = () => [...new Set([...(db.treeLinks || []).filter((l) => live(l) && l.requires_kind === 'task').map((l) => l.requires_id), ...(db.treeLinks || []).filter((l) => live(l) && l.node_kind === 'task').map((l) => l.node_id),
   ...placedItems().filter((x) => x.kind === 'task').map((x) => x.id)])].map(cardById).filter(Boolean);
-export const treeOf = () => { const c = pass(); if (!c.tree) c.tree = buildTree({ goals: db.goals || [], projects: db.projects || [], tasks: linkedCards(), links: db.treeLinks || [], waits: db.taskWaits || [], extra: placedItems() }); return c.tree; };
+// …and every card those wait for, however far back: a lock reads the same whether or not what it waits for is
+// on the tree being looked at (an item whose requirement was taken off a tree must not read as open).
+const withWaits = (cards) => {
+  const by = new Map();
+  (db.taskWaits || []).forEach((w) => { if (!by.has(w.task_id)) by.set(w.task_id, []); by.get(w.task_id).push(w.waits_for); });
+  const seen = new Map(cards.map((c) => [c.id, c]));
+  for (const stack = [...cards]; stack.length;) (by.get(stack.pop().id) || []).forEach((id) => { const c = !seen.has(id) && cardById(id); if (c) { seen.set(id, c); stack.push(c); } });
+  return [...seen.values()];
+};
+export const treeOf = () => { const c = pass(); if (!c.tree) c.tree = buildTree({ goals: db.goals || [], projects: db.projects || [], tasks: withWaits(linkedCards()), links: db.treeLinks || [], waits: db.taskWaits || [], extra: placedItems() }); return c.tree; };
 const fresh = () => { PASS = null; }; // after a write, within the same pass
 export const freshTree = fresh;
 const n = (x) => Number(x || 0).toLocaleString();
