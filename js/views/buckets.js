@@ -1,8 +1,9 @@
 // Today's buckets: the page behind the sidebar's gauge. Each bucket is a step further in than the one
 // above, and pours into the next when it is full. Tick its lines (a daily, a label, a card), add to it, and
-// say "Not today" to the open one; later buckets show their lines dimmed and locked until their turn.
-// Adding, renaming and ordering are never locked: only the ticks are. Model and rules: js/buckets.js,
-// js/bucket-rules.js.
+// say "Not today" to the open one. The order is a nudge (GATE in js/buckets.js): a later bucket waits its
+// turn but can be ticked, and a tick made ahead lights the open bucket and says once which one is still
+// open. Under 'lock' the later buckets' ticks are refused instead. Adding, renaming and ordering are never
+// held back. Model and rules: js/buckets.js, js/bucket-rules.js.
 import { db, app, sb, run, esc, byId, isOpen, toast, ask, taskSort, $ } from '../state.js';
 import { setCompleted } from '../data.js';
 import { isDaily, isCheck, tickDaily, summary, tierLabel } from '../dailies.js';
@@ -71,7 +72,7 @@ function bucketHtml(r, i, st, lineCount) {
     </section>`;
   }
   const locked = r.state === 'locked';
-  const state = r.state === 'skipped' ? '<span class="chip bk-skipchip">not today</span>' : r.state === 'full' ? '<span class="chip ok">full</span>' : locked ? `<span class="hint bk-lockword">opens after “${esc(above ? above.name : 'the one above')}”</span>` : '';
+  const state = r.state === 'skipped' ? '<span class="chip bk-skipchip">not today</span>' : r.state === 'full' ? '<span class="chip ok">full</span>' : locked || r.state === 'waiting' ? `<span class="hint bk-lockword">${locked ? 'opens ' : ''}after “${esc(above ? above.name : 'the one above')}”</span>` : '';
   const emptyWord = !r.lines.length ? `<li class="bk-none hint">${r.state === 'empty' ? 'Nothing in here today, so there is nothing to finish. Add a line, or say Not today.' : 'Nothing in here today.'}</li>` : '';
   return `<section class="bk ${r.state}${on ? ' on' : ''}${lit}" style="--i:${i};--fill:${B.fillOf(r)}%" data-bucket="${r.id}" aria-label="${esc(`${r.name}: ${B.WORD[r.state]}${r.total ? `, ${r.done} of ${r.total}` : ''}`)}">
     <header class="bk-head">${mark}<h2 class="bk-name">${esc(r.name)}</h2><span class="bk-n">${r.total ? `${r.done} of ${r.total}` : ''}</span>${state}${menuHtml(r, i, lineCount)}</header>
@@ -93,7 +94,7 @@ function mockBar() {
 function setupHtml() {
   return `<div class="view-head"><h1 class="buckets">Today’s buckets</h1></div>
     <div class="six-empty bk-setup"><p>A day as a row of buckets, each pouring into the next: first what keeps you level, then what must happen, then one project moved, then everything else. A bucket holds dailies, cards picked for today and plain labels; the next one opens when it is full, or when you say “Not today”.</p>
-    <p class="hint">Nothing else in the app is ever blocked by it.</p>
+    <p class="hint">${B.GATE === 'lock' ? 'Nothing else in the app is ever blocked by it.' : 'The order is a nudge, not a lock: you can tick ahead, and nothing in the app is ever blocked by it.'}</p>
     <button type="button" class="btn primary" data-bk="setup">Set up four buckets</button></div>${mockBar()}`;
 }
 export function viewBuckets() {
@@ -108,14 +109,14 @@ export function viewBuckets() {
   const what = [c.cards.length && `${c.cards.length} card${c.cards.length === 1 ? '' : 's'}`, c.labels.length && `${c.labels.length} label${c.labels.length === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
   const away = B.putAwayBuckets();
   const p = B.pouring();
-  const flow = st.rows.map((r, i) => `${bucketHtml(r, i, st, lined.length)}${i < st.rows.length - 1 ? `<div class="bk-spout${p && p.from === r.id ? ' pouring' : ''}${['full', 'skipped'].includes(r.state) ? ' ran' : ''}" style="--i:${i}" aria-hidden="true"></div>` : ''}`).join('');
+  const flow = st.rows.map((r, i) => `${bucketHtml(r, i, st, lined.length)}${i < st.rows.length - 1 ? `<div class="bk-spout${p && p.from === r.id && p.to && !p.nudge ? ' pouring' : ''}${['full', 'skipped'].includes(r.state) ? ' ran' : ''}" style="--i:${i}" aria-hidden="true"></div>` : ''}`).join('');
   return `<div class="view-head" data-ps-hint="today’s buckets"><h1 class="buckets">Today’s buckets</h1></div>
     <p class="view-sub">${esc(dayOf(st.key).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${sum}</p>
     ${c.n ? `<div class="six-carried" role="status"><span>${what} came over from yesterday${c.n === 1 ? ' and sits in its bucket' : ', each in its bucket'}.</span><button type="button" class="link-btn" data-bk="uncarry">Undo</button></div>` : ''}
     <div class="bk-flow">${flow}</div>
     <div class="bk-under"><button type="button" class="link-btn" data-bk="new-bucket">＋ Bucket</button>
       ${away.length ? `<details class="bk-away"><summary class="link-btn muted">Put away (${away.length})</summary><ul>${away.map((b) => `<li><span>${esc(b.name)}</span><button type="button" class="btn small" data-bk="back" data-bucket="${b.id}">Bring back</button></li>`).join('')}</ul></details>` : ''}</div>
-    <p class="hint bk-rule">The gate is only here and in the gauge. Capture, the Inbox and every other page stay open, and a tick made anywhere counts.</p>
+    <p class="hint bk-rule">${B.GATE === 'lock' ? 'The gate is only here and in the gauge. Capture, the Inbox and every other page stay open, and a tick made anywhere counts.' : 'The order is a nudge, not a lock. Tick ahead when you need to: the gauge keeps pointing at the first bucket that is not full, and a tick made anywhere counts.'}</p>
     ${mockBar()}`;
 }
 
@@ -227,8 +228,11 @@ export async function bucketsAction(el) {
     if (!l) return;
     if (a === 'line') { openLine(l, r, st); return; }
     if (!canTick(r.state)) { const open = st.rows.find((x) => x.id === st.openId); toast(open ? `Locked until “${open.name}” is full. “Not today” there opens the next.` : 'Locked for now'); return; }
-    if (l.kind === 'label') { await B.tickLabel(l.id, !l.ticked, key); return; }
-    if (l.kind === 'daily') { await tickDaily(l.task, !l.ticked, key); return; }
+    // Ticked ahead of its turn: it counts, the open bucket lights up, and a line says once which one that is.
+    // A card's own "Completed · Undo" is left alone.
+    const said = r.state === 'waiting' && !l.ticked ? B.nudge(st) : '';
+    if (l.kind === 'label') { await B.tickLabel(l.id, !l.ticked, key); if (said) toast(said); return; }
+    if (l.kind === 'daily') { await tickDaily(l.task, !l.ticked, key); if (said) toast(said); return; }
     el.closest('.bk-line').classList.add('six-busy'); // a card: done, as anywhere else
     await setCompleted(l.task, !l.ticked);
     return;

@@ -18,6 +18,10 @@ import { dayKey } from './daily-rules.js';
 import { atDefaultTime } from './dates.js';
 import * as R from './bucket-rules.js';
 
+// How the order is held: 'nudge' (tick anywhere; the day points at the first bucket that is not full) or
+// 'lock' (later buckets cannot be ticked on the page). See js/bucket-rules.js.
+export const GATE = 'nudge';
+
 export const todayKey = () => dayKey(new Date());
 const backKey = (key, n) => { const d = new Date(`${key}T12:00:00`); d.setDate(d.getDate() - n); return dayKey(d); };
 export const reviewRow = (key = todayKey()) => (db.dailyReviews || []).find((r) => r.day === key) || null;
@@ -65,7 +69,7 @@ export function linesOf(b, key = todayKey()) {
 export function dayState(key = todayKey()) {
   const bag = bagOf(key);
   const list = liveBuckets().map((b) => ({ id: b.id, name: b.name, kind: b.kind, six: b.six, skipped: !!bag.skipped[b.id], lines: linesOf(b, key), bucket: b }));
-  const g = R.gate(list);
+  const g = R.gate(list, GATE);
   return { key, openId: g.openId, through: g.through, rows: g.rows.map((r, i) => ({ ...r, lines: list[i].lines, bucket: list[i].bucket, skippedAt: bag.skipped[r.id] || null })) };
 }
 
@@ -76,15 +80,17 @@ export function dayState(key = todayKey()) {
 // (a save returning) does not cut the motion off.
 let FRAME = null;
 let last = null; // { key, states } as of the last draw
-let pour = null; // { from, to, until }
+let pour = null; // { from, to, until, nudge? }
+let nudgedAt = null; // the open bucket the last nudge spoke of, so it is said once and not at every tick
 function notice(st) {
   const now = {};
   st.rows.forEach((r) => { now[r.id] = r.state; });
   if (last && last.key === st.key) {
     const was = (r) => last.states[r.id];
     const filled = st.rows.find((r) => r.state === 'full' && was(r) && was(r) !== 'full' && was(r) !== 'locked');
-    const opened = st.rows.find((r) => ['open', 'empty', 'rest'].includes(r.state) && ['locked', 'later'].includes(was(r)));
-    if (filled || opened) pour = { from: filled ? filled.id : null, to: opened ? opened.id : null, until: Date.now() + 1500 };
+    const opened = st.rows.find((r) => ['open', 'empty', 'rest'].includes(r.state) && ['locked', 'waiting', 'later'].includes(was(r)));
+    const pointed = pour && pour.nudge && Date.now() < pour.until ? pour.to : null; // a bucket filled ahead keeps the nudge lit
+    if (filled || opened) pour = { from: filled ? filled.id : null, to: opened ? opened.id : pointed, nudge: !opened && !!pointed, until: Date.now() + 1500 };
   }
   // A mark only stands while it is still true (a tick taken straight back leaves nothing lit).
   if (pour && ((pour.from && now[pour.from] !== 'full') || (pour.to && !['open', 'empty', 'rest'].includes(now[pour.to])))) pour = null;
@@ -94,8 +100,18 @@ export function beginDraw() { FRAME = dayState(); notice(FRAME); return FRAME; }
 export function endDraw() { FRAME = null; }
 export const frame = () => FRAME || dayState();
 export const pouring = () => (pour && Date.now() < pour.until ? pour : null);
-export const forgetPour = () => { pour = null; last = null; };
-export const __resetBuckets = () => { pour = null; last = null; carriedFor = null; }; // the smoke suite: a fresh day
+// The nudge: something was ticked in a bucket whose turn has not come. The open bucket lights up (here and
+// in the gauge) with the next draw, and the words to say are returned once per open bucket, '' after that.
+export function nudge(st = frame()) {
+  const open = st.rows.find((r) => r.id === st.openId);
+  if (!open || open.kind === 'rest') return '';
+  pour = { from: null, to: open.id, nudge: true, until: Date.now() + 1500 };
+  if (nudgedAt === open.id) return '';
+  nudgedAt = open.id;
+  return `“${open.name}” is still open${open.total ? ` · ${open.done} of ${open.total}` : ''}`;
+}
+export const forgetPour = () => { pour = null; last = null; nudgedAt = null; };
+export const __resetBuckets = () => { pour = null; last = null; carriedFor = null; nudgedAt = null; }; // the smoke suite: a fresh day
 
 // ---------- the day's row, here first, then in the database ----------
 function localRow(key) {
@@ -218,9 +234,10 @@ export function historyOf(bucketId, key = todayKey(), n = 7) {
 }
 
 // ---------- the gauge ----------
+const RING = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><circle cx="6" cy="6" r="3.4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
 const LOCK = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><rect x="2.2" y="5.4" width="7.6" height="5.2" rx="1.2" fill="currentColor"/><path d="M3.9 5.4V3.9a2.1 2.1 0 0 1 4.2 0v1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
-export const MARK = { full: '✓', skipped: '↷', open: '▸', empty: '▸', locked: LOCK, later: LOCK, rest: '▸' };
-export const WORD = { full: 'full', skipped: 'not today', open: 'filling', empty: 'nothing in it yet', locked: 'locked', later: 'after the buckets', rest: 'open' };
+export const MARK = { full: '✓', skipped: '↷', open: '▸', empty: '▸', waiting: RING, locked: LOCK, later: GATE === 'lock' ? LOCK : RING, rest: '▸' };
+export const WORD = { full: 'full', skipped: 'not today', open: 'filling', empty: 'nothing in it yet', waiting: 'after the open one', locked: 'locked', later: 'after the buckets', rest: 'open' };
 export const countOf = (r) => (r.kind === 'rest' ? (r.state === 'rest' ? 'open' : '') : r.state === 'skipped' ? (r.total ? `${r.done} of ${r.total}` : 'skipped') : r.total ? `${r.done} of ${r.total}` : '0');
 export const fillOf = (r) => (r.kind === 'rest' ? (r.state === 'rest' ? 100 : 0) : r.total ? Math.round((r.done / r.total) * 100) : 0);
 const spoken = (rows) => `Today’s buckets. ${rows.map((r) => `${r.name}: ${WORD[r.state]}${r.kind !== 'rest' && r.total ? `, ${r.done} of ${r.total}` : ''}`).join('. ')}.`;

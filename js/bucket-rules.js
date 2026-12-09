@@ -1,20 +1,24 @@
 // Day buckets: the gate. A day is an ordered row of buckets, each pouring into the next. No imports, so the
 // MCP Worker can share it (as it shares js/daily-rules.js).
 //
-// A bucket is full when every line asked of it today is ticked. Only the first bucket that is neither full
-// nor skipped is open; the ones after it are locked. "Not today" skips the open bucket: it is recorded as
+// A bucket is full when every line asked of it today is ticked. The first bucket that is neither full nor
+// skipped is the open one: the day points at it. "Not today" skips the open bucket: it is recorded as
 // skipped, never as full, and the next one opens. A bucket with no lines today is not full either: there is
 // nothing to finish, so it waits for a line or for "Not today". The last bucket (kind 'rest') is the rest of
 // the lists: it has no lines, is never full, and is open once everything above it is full or skipped.
 //
-// The gate governs the buckets page and the gauge only. Ticks made anywhere else still count, so a locked
-// bucket can show "1 of 3"; it stays locked until its turn, and is passed at once if it is already full.
+// Two ways to hold the order (Robert chose the nudge, 2026-12-09):
+//   'nudge' (the default): the buckets after the open one wait their turn but can be ticked. One filled
+//           ahead reads full at once; the open one stays the first that is not full, and the app says so.
+//   'lock':  the buckets after the open one are locked on the buckets page. Ticks made anywhere else still
+//           count, so a locked bucket can show "1 of 3"; it is passed at once if it is already full.
 
 // buckets: [{ id, name, kind: 'lines' | 'rest', skipped: bool, lines: [{ ticked: bool, off?: bool }] }], in order.
 // A line that is `off` (a dropped card) is not asked for: it counts neither as done nor as left.
 // → { rows: [{ id, name, kind, state, done, total }], openId, through }
-//   state: 'full' | 'skipped' | 'open' | 'empty' | 'locked' | 'rest' (the rest bucket, reached) | 'later' (not yet)
-export function gate(buckets) {
+//   state: 'full' | 'skipped' | 'open' | 'empty' | 'waiting' (nudge: after the open one) | 'locked' (lock: the same)
+//          | 'rest' (the rest bucket, reached) | 'later' (the rest bucket, not yet)
+export function gate(buckets, mode = 'nudge') {
   let openId = null;
   let passed = true; // everything so far is full or skipped
   const rows = (buckets || []).map((b) => {
@@ -23,22 +27,24 @@ export function gate(buckets) {
     const done = asked.filter((l) => l.ticked).length;
     let state;
     if (b.kind === 'rest') { state = passed ? 'rest' : 'later'; if (passed && openId === null) openId = b.id; passed = false; }
-    else if (!passed) state = 'locked';
+    else if (!passed && mode === 'lock') state = 'locked';
     else if (total > 0 && done === total) state = 'full';
     else if (b.skipped) state = 'skipped';
+    else if (!passed) state = 'waiting';
     else { state = total ? 'open' : 'empty'; openId = b.id; passed = false; }
     return { id: b.id, name: b.name, kind: b.kind === 'rest' ? 'rest' : 'lines', state, done, total };
   });
   // A skipped bucket whose lines all got ticked later is full: it was filled, and the record says so.
+  // The rest is reached only when every bucket above it is full or skipped, in either mode.
   const through = rows.some((r) => r.state === 'rest');
   return { rows, openId, through };
 }
 
 // May a line of this bucket be ticked on the buckets page? Not while it is locked.
-export const canTick = (state) => state === 'open' || state === 'full' || state === 'skipped' || state === 'empty';
+export const canTick = (state) => state === 'open' || state === 'full' || state === 'skipped' || state === 'empty' || state === 'waiting';
 
 // The day's record: one entry per bucket with lines. A day says of each bucket that it was full, skipped
-// or left open (locked, empty and still filling all read "open": it was not finished).
+// or left open (waiting, locked, empty and still filling all read "open": it was not finished).
 export function recordOf(rows) {
   const out = {};
   (rows || []).forEach((r) => {
