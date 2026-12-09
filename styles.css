@@ -2326,7 +2326,9 @@ dialog .ask-pair { display: grid; grid-template-columns: auto 1fr; column-gap: 1
 .tb-away { color: var(--flag); font-weight: 700; }
 .tb-mark { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; padding: 0; border-radius: 50%; font-size: 13px; line-height: 1; color: var(--muted); }
 .tb-mark.tick { border: 1.6px solid var(--accent); background: none; cursor: pointer; }
-.tb-mark.tick:hover { background: var(--accent); box-shadow: inset 0 0 0 3px var(--surface); }
+/* Only where a pointer can hover: on a touch screen the hover stays on whatever sits where the last tap was,
+   and a filled circle there reads as a card half ticked. */
+@media (hover: hover) { .tb-mark.tick:hover { background: var(--accent); box-shadow: inset 0 0 0 3px var(--surface); } }
 .tb-mark.done { background: #0d9488; color: #fff; font-size: 12px; font-weight: 700; }
 .tb-mark.lock::before { content: ''; width: 10px; height: 8px; border-radius: 2px; background: var(--muted); box-shadow: 0 -5px 0 -2.5px var(--surface), 0 -5px 0 -1px var(--muted); margin-top: 5px; opacity: .8; }
 .tb-type-milestone { border-radius: 24px; padding-left: 12px; }
@@ -2419,7 +2421,9 @@ body:has(.tb-bar:not([hidden])) .toast { bottom: auto; top: calc(env(safe-area-i
   .tb-sep { display: none; }
   .tb-wrap { padding-bottom: 40px; }
   .tb-wrap:has(.tb-bar:not([hidden])) { padding-bottom: 52vh; }
-  body:has(.tb-bar:not([hidden])) .toast { top: calc(env(safe-area-inset-top) + 58px); }
+  /* Across the screen: centred from the middle it gets half the width and wraps to six lines over the list. */
+  body:has(.tb-bar:not([hidden])) .toast { top: calc(env(safe-area-inset-top) + 58px); left: 12px; right: 12px; transform: none; max-width: none; justify-content: space-between; }
+  body:has(.tb-bar:not([hidden])) .toast button { white-space: nowrap; }
   .tb-add-list { height: 46vh; }
 }
 @media (prefers-reduced-motion: reduce) {
