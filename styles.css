@@ -2412,6 +2412,7 @@ dialog .ask-pair { display: grid; grid-template-columns: auto 1fr; column-gap: 1
   .tb-sep { display: none; }
   .tb-wrap { padding-bottom: 40px; }
   .tb-wrap:has(.tb-bar:not([hidden])) { padding-bottom: 52vh; }
+  body:has(.tb-bar:not([hidden])) .toast { bottom: auto; top: calc(env(safe-area-inset-top) + 58px); } /* never over the bar it was pressed from */
   .tb-add-list { height: 46vh; }
 }
 @media (prefers-reduced-motion: reduce) {
