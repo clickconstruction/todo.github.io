@@ -18,6 +18,9 @@ const peopleList = () => `<datalist id="people-list">${livePeople().map((p) => `
 //   1 Tell them: who, the message, and a send button. Email and Text open your own app (nothing is sent
 //     for you) and stamp how and when; "I already told them" stamps In person, now. The line under them,
 //     "Told Jodi by [Email] on [date and time]", can be corrected and set to an earlier time.
+//     The people row is live: a name nobody has yet is drawn at its end as it is typed, dashed and tagged
+//     New (a preview only: nobody is made before the Move button); people on file who have no chip among the
+//     eight get one while the typed text could be them; chips that start like the typed text underline the match.
 //   2 Their Waiting For list: the row as it will read there (waitingLine, the same words the list uses).
 //   3 Follow up: a day and a time; the default number of days is Settings' waiting_followup_days.
 // The footer's one button moves the card. It needs a person and a "told" line, and says which is missing.
@@ -44,8 +47,10 @@ export function openDelegate(t, { person = null, onDone = () => {} } = {}) {
       <h2>Delegate</h2>
       <section class="dg-step" data-dg-step="1">
         <h3><span class="dg-num" data-dg-num>1</span><span>Tell them <span class="hint">who is taking this, and how did you ask?</span></span></h3>
-        ${chips.length ? `<div class="chip-row" role="group" aria-label="People">${chips.map((p) => `<button type="button" class="chip-btn" data-pick-person="${esc(p.name)}" aria-pressed="false"><span class="av">${esc(initials(p.name))}</span>${esc(p.name)}</button>`).join('')}</div>` : ''}
+        <div class="chip-row dg-people" role="group" aria-label="People" data-dg-people>${chips.map((p) => `<button type="button" class="chip-btn" data-pick-person="${esc(p.name)}" aria-pressed="false"><span class="av" aria-hidden="true">${esc(initials(p.name))}</span><span class="dg-chip-name">${esc(p.name)}</span></button>`).join('')}</div>
         <label class="dg-else">${chips.length ? 'Someone else' : 'Who'}<input type="text" name="person" list="people-list" placeholder="Name" autocomplete="off" maxlength="100">${peopleList()}</label>
+        <p class="hint dg-new-note" data-dg-new-note hidden>New to your people. They are added when you move this card, not before.</p>
+        <p class="sr-only" aria-live="polite" data-dg-who-live></p>
         <div class="grid2 contact-fields" data-contact hidden><label data-dg-email>Email<input type="email" name="email" autocomplete="off" placeholder="optional"></label><label data-dg-phone>Phone<input type="tel" name="phone" autocomplete="off" placeholder="optional"></label></div>
         <label>Message <span class="hint">opens your mail or messages app; nothing is sent for you</span><textarea name="message" rows="4"></textarea></label>
         <div class="dg-send"><button type="button" class="btn" data-via="email">Email</button><button type="button" class="btn" data-via="text">Text</button><button type="button" class="btn" data-via="in_person">I already told them</button></div>
@@ -84,9 +89,77 @@ export function openDelegate(t, { person = null, onDone = () => {} } = {}) {
   };
   const followAt = () => { const d = el.follow_date.value ? new Date(`${el.follow_date.value}T${el.follow_time.value || '09:00'}`) : null; return d && !Number.isNaN(d.getTime()) ? d : null; };
   const say = (box, msg, focus) => { box.textContent = msg; box.hidden = false; if (focus) focus.focus(); };
+  // The people row is live while a name is typed. After the (at most eight) chips it opened with come:
+  //   - a chip for each person on file who has none and whose name, or a word in it, starts like the typed
+  //     text (three at most), and for the chosen one when they have none: ordinary chips, pressed like the rest;
+  //   - last, one place for a name nobody has: dashed, tagged New and shown as chosen. It is a preview:
+  //     nobody is made before the Move button. With nobody on file it stands empty ("ghost") until a letter
+  //     is typed, so the first letter moves nothing.
+  // Every chip is made once and kept while the typing goes on, so it comes in once and then only its letters change.
+  const row = q('[data-dg-people]');
+  const shown = new Set(chips.map((p) => p.name));
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const startAt = (name, low) => { const n = name.toLowerCase(); for (let i = n.indexOf(low); i >= 0; i = n.indexOf(low, i + 1)) if (!i || /\s/.test(n[i - 1])) return i; return -1; };
+  const chip = (cls, html) => { const b = document.createElement('button'); b.type = 'button'; b.className = `chip-btn ${cls}`; b.setAttribute('aria-pressed', 'false'); b.innerHTML = html; return b; };
+  let slot = null;
+  let said = '';
+  let sayTimer = 0;
+  row.addEventListener('animationend', (e) => e.target.classList.remove('dg-in', 'dg-catch'));
+  const syncPeople = (w) => {
+    const typed = picked ? '' : el.person.value.trim();
+    const low = typed.toLowerCase();
+    const before = row.offsetHeight;
+    // People on file who have no chip: the chosen one, and those the typed text could be the start of.
+    let extra = livePeople().filter((p) => !shown.has(p.name) && (p === w.p || (low && startAt(p.name, low) >= 0)));
+    if (extra.length > 3) extra = [...extra.filter((p) => p === w.p), ...extra.filter((p) => p !== w.p)].slice(0, 3);
+    const temps = () => [...row.querySelectorAll('[data-dg-temp]')];
+    temps().forEach((b) => { if (!extra.some((p) => p.name === b.dataset.pickPerson)) b.remove(); });
+    // The place for a new name: only when what is typed is nobody's.
+    const kind = w.p ? '' : w.name ? 'new' : chips.length ? '' : 'ghost';
+    if (!kind && slot) { slot.remove(); slot = null; }
+    if (kind) {
+      if (!slot) { slot = chip(kind === 'ghost' ? '' : 'dg-in', '<span class="av" aria-hidden="true"></span><span class="dg-chip-name"></span><span class="dg-tag">New</span>'); row.append(slot); }
+      slot.dataset.dgSlot = kind;
+      slot.classList.toggle('on', kind === 'new');
+      slot.setAttribute('aria-pressed', String(kind === 'new'));
+      slot.title = kind === 'new' ? 'New person: added to your people when you move this card' : '';
+      $('.av', slot).textContent = kind === 'new' ? initials(w.name) : '+';
+      $('.dg-chip-name', slot).textContent = kind === 'new' ? w.name : 'New person';
+      $('.dg-tag', slot).hidden = kind !== 'new';
+    }
+    extra.forEach((p) => {
+      if (temps().some((b) => b.dataset.pickPerson === p.name)) return;
+      const b = chip('dg-in', `<span class="av" aria-hidden="true">${esc(initials(p.name))}</span><span class="dg-chip-name">${esc(p.name)}</span>`);
+      b.dataset.pickPerson = p.name; b.dataset.dgTemp = '';
+      row.insertBefore(b, slot);
+    });
+    // The match is underlined in every chip that starts like the typed text, so the person already on
+    // file is the obvious pick before a near-namesake is made.
+    row.querySelectorAll('[data-pick-person]').forEach((b) => {
+      const name = b.dataset.pickPerson;
+      const at = low && name.toLowerCase() !== low ? startAt(name, low) : -1;
+      const key = at < 0 ? '' : `${at}:${low.length}`;
+      if ((b.dataset.near || '') === key) return;
+      const label = $('.dg-chip-name', b);
+      if (key) { label.innerHTML = `${esc(name.slice(0, at))}<u class="dg-hit">${esc(name.slice(at, at + low.length))}</u>${esc(name.slice(at + low.length))}`; b.dataset.near = key; }
+      else { label.textContent = name; delete b.dataset.near; }
+    });
+    q('[data-dg-new-note]').hidden = kind !== 'new';
+    // A row that wraps slides to its new height rather than jumping.
+    const after = row.offsetHeight;
+    if (!still && before && after && before !== after && row.animate) row.animate({ height: [`${before}px`, `${after}px`] }, { duration: 160, easing: 'ease-out' });
+    // For a screen reader: said once the typing pauses, never letter by letter.
+    const line = kind === 'new' ? `New person: ${w.name}` : typed && w.p ? `${w.p.name} is already one of your people` : '';
+    if (line !== said) { said = line; clearTimeout(sayTimer); sayTimer = setTimeout(() => { if (form.isConnected) q('[data-dg-who-live]').textContent = line; }, 700); }
+  };
   const refresh = () => {
     const w = who();
-    form.querySelectorAll('[data-pick-person]').forEach((b) => { const on = !!w.p && b.dataset.pickPerson === w.p.name; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    syncPeople(w);
+    form.querySelectorAll('[data-pick-person]').forEach((b) => {
+      const on = !!w.p && b.dataset.pickPerson === w.p.name;
+      if (on && !picked && !b.classList.contains('on') && !b.classList.contains('dg-in')) b.classList.add('dg-catch'); // the typed name landed on them
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+    });
     // Ask only for the address they don't have yet, once there is a name.
     q('[data-dg-email]').hidden = !!(w.p && w.p.email);
     q('[data-dg-phone]').hidden = !!(w.p && w.p.phone);
@@ -135,8 +208,9 @@ export function openDelegate(t, { person = null, onDone = () => {} } = {}) {
   form.addEventListener('change', (e) => { if (e.target === el.told_via && told) { told.via = el.told_via.value; refresh(); } });
   form.addEventListener('click', (e) => {
     const c = (sel) => e.target.closest(sel);
-    const chip = c('[data-pick-person]');
-    if (chip) { picked = chip.dataset.pickPerson; el.person.value = ''; q('[data-dg-send-error]').hidden = true; q('[data-dg-error]').hidden = true; return refresh(); }
+    const pick = c('[data-pick-person]');
+    if (c('[data-dg-slot]')) return el.person.focus(); // the typed name's own chip: back to the field to change it
+    if (pick) { picked = pick.dataset.pickPerson; el.person.value = ''; q('[data-dg-send-error]').hidden = true; q('[data-dg-error]').hidden = true; return refresh(); }
     const via = c('[data-via]');
     if (via) return send(via.dataset.via);
     const fd = c('[data-follow-days]');

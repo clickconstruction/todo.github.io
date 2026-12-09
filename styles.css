@@ -952,6 +952,24 @@ label.flag-toggle input { width: 22px; height: 22px; flex: none; }
 .dg-step .chip-row { margin: 0; }
 .dg .chip-btn { font-size: 14px; border: 1px solid var(--line); }
 .dg .chip-btn.on { border-color: var(--accent); }
+/* The people row is live while a name is typed: its last place is the typed name as a chip. New is said three
+   ways (a dashed outline, the word, a dashed ring for a face), never by colour alone. A name too long for the row
+   is cut with an ellipsis, so the row keeps its height while it is typed. */
+.dg-people { min-width: 0; }
+.dg .chip-btn { max-width: 100%; min-width: 0; transition: background-color .15s, border-color .15s, color .15s; }
+.dg-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg .chip-btn[data-dg-slot] { border-style: dashed; }
+.dg .chip-btn[data-dg-slot] .av { background: none; color: inherit; border: 1px dashed currentColor; }
+.dg .chip-btn[data-dg-slot=ghost] { background: none; color: var(--muted); }
+.dg-tag { flex: none; margin-left: 4px; padding: 2px 7px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.dg .chip-btn[data-near]:not(.on) { border-color: color-mix(in srgb, var(--text) 60%, var(--line)); }
+.dg-hit { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.dg-in { animation: dg-chip-in .18s ease-out; }
+.dg-catch { animation: dg-chip-catch .28s ease-out; }
+@keyframes dg-chip-in { from { opacity: 0; transform: scale(.8); } }
+@keyframes dg-chip-catch { 40% { transform: scale(1.07); } }
+.dg-new-note { margin: -4px 0 0; }
+@media (prefers-reduced-motion: reduce) { .dg .chip-btn { transition: none; animation: none; } }
 .dg-send { display: flex; flex-wrap: wrap; gap: 8px; }
 .dg-send .btn { flex: 1 1 auto; }
 .dg-untold { margin: 0; font-style: italic; }

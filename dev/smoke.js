@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, pageSearch, projectsSearch, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, pageSearch, projectsSearch, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -3468,6 +3468,91 @@ async function delegation(check) {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   (await import('/js/state.js')).app.selected = null;
   window.__forceSheet = true; window.__forceWide = false;
+}
+
+// Delegate's people row is live: a name nobody has is drawn at its end as it is typed, dashed and tagged New;
+// someone on file without a chip gets one; nobody is made before the Move button.
+async function delegateLive(check) {
+  const { db } = await import('/js/state.js');
+  const { openDelegate } = await import('/js/editors/gtd.js');
+  const { savePerson } = await import('/js/gtd.js');
+  const t = () => db.tasks.find((x) => x.id === 't2');
+  const f = () => $('#sheet form');
+  const row = () => $('#sheet [data-dg-people]');
+  const slot = () => $('#sheet [data-dg-slot]');
+  const label = (b) => (b ? $('.dg-chip-name', b).textContent : '');
+  const chosen = () => $$('#sheet [data-dg-people] .on').map(label).join('|');
+  const type = async (v) => { const i = f().elements.person; i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); await wait(30); };
+  const names = () => T().people.map((p) => p.name).join(', ');
+  const note = () => !$('#sheet [data-dg-new-note]').hidden;
+  // Nobody on file yet: the row still has its place, empty, so the first letter moves nothing.
+  openDelegate(t()); await wait(80);
+  const empty = slot();
+  const fieldTop = f().elements.person.getBoundingClientRect().top;
+  check('nobody on file: the people row holds an empty place, not chosen', row().children.length === 1 && empty && empty.dataset.dgSlot === 'ghost' && empty.getAttribute('aria-pressed') === 'false' && has('#sheet [data-dg-people]', 'new person') && !note(), row().innerHTML);
+  await type('Taunya');
+  check('…which becomes the typed name, tagged New and chosen, and nothing below it moves', slot() === empty && empty.dataset.dgSlot === 'new' && label(empty) === 'Taunya' && has('#sheet [data-dg-slot]', 'new') && empty.classList.contains('on') && empty.getAttribute('aria-pressed') === 'true' && Math.abs(f().elements.person.getBoundingClientRect().top - fieldTop) < 1 && note(), `${empty.dataset.dgSlot} ${label(empty)}`);
+  await type('');
+  check('…and stands empty again when the field is cleared', slot() === empty && empty.dataset.dgSlot === 'ghost' && !empty.classList.contains('on') && !note());
+  $('#sheet [data-cancel]').click(); await wait(60);
+  // Ten people: eight get a chip, Thomas and Zoe Quinn do not.
+  for (const name of ['Abe Long', 'Bea Stone', 'Cal Reyes', 'Dot Vance', 'Eli Ward', 'Gus Hale', 'Hiro', 'Jodi Park', 'Thomas', 'Zoe Quinn']) await savePerson(null, { name });
+  openDelegate(t()); await wait(80);
+  check('ten people: eight chips and no place for a new name while the field is empty', row().children.length === 8 && !slot() && !chosen() && !$('#sheet [data-pick-person="Thomas"]'), row().children.length);
+  await type('Ta');
+  const chip = slot();
+  check('a name nobody has: a chip for it at the end of the row, tagged New, dashed, shown as chosen', chip && chip.dataset.dgSlot === 'new' && row().lastElementChild === chip && row().children.length === 9 && label(chip) === 'Ta' && $('.av', chip).textContent === 'T' && has('#sheet [data-dg-slot]', 'new') && getComputedStyle(chip).borderTopStyle === 'dashed' && chosen() === 'Ta' && chip.getAttribute('aria-pressed') === 'true' && !chip.dataset.pickPerson, chip && chip.outerHTML);
+  await type('Taunya Bell');
+  check('…the same chip follows every letter (it comes in once): its name and initials', slot() === chip && label(chip) === 'Taunya Bell' && $('.av', chip).textContent === 'TB' && chosen() === 'Taunya Bell' && has('#sheet [data-dg-move]', 'move to taunya’s waiting for'), `${label(slot())} ${$('.av', slot()).textContent}`);
+  check('…with one line saying they are added on Move, and nobody added yet', note() && has('#sheet [data-dg-new-note]', 'added when you move this card') && T().people.length === 10, names());
+  chip.click();
+  check('pressing the new chip goes back to the name field, the chip stays', document.activeElement === f().elements.person && slot() === chip && f().elements.person.value === 'Taunya Bell');
+  await type('jodi park');
+  const jodi = $('#sheet [data-pick-person="Jodi Park"]');
+  check('someone on file, typed in other capitals: no new chip, their own chip is the chosen one', !slot() && row().children.length === 8 && chosen() === 'Jodi Park' && jodi.getAttribute('aria-pressed') === 'true' && !note(), chosen());
+  await type('Jo');
+  check('the start of a name on file: the typed text is still New, and the match is underlined in their chip', slot() && slot().dataset.dgSlot === 'new' && label(slot()) === 'Jo' && chosen() === 'Jo' && jodi.dataset.near && $('.dg-hit', jodi).textContent === 'Jo' && label(jodi) === 'Jodi Park' && $$('#sheet [data-near]').length === 1, $$('#sheet [data-near]').map(label).join('|'));
+  await type('pa');
+  check('…the start of any word in it counts ("pa" for Jodi Park), the middle of one does not', $('.dg-hit', jodi).textContent === 'Pa' && (await type('od'), !jodi.dataset.near && !$('.dg-hit', jodi) && label(jodi) === 'Jodi Park'));
+  await type('zo');
+  const zoe = $('#sheet [data-dg-temp][data-pick-person="Zoe Quinn"]');
+  check('someone on file with no chip among the eight: they get one while the typed text could be them', zoe && $('.dg-hit', zoe).textContent === 'Zo' && zoe.nextElementSibling === slot() && label(slot()) === 'zo' && row().children.length === 10 && !$('#sheet [data-dg-temp][data-pick-person="Thomas"]'), row().children.length);
+  await type('ZOE QUINN');
+  check('…and typed in full they are the chosen chip in that place: ordinary, not New', !slot() && $('#sheet [data-dg-temp][data-pick-person="Zoe Quinn"]') === zoe && row().lastElementChild === zoe && chosen() === 'Zoe Quinn' && getComputedStyle(zoe).borderTopStyle === 'solid' && !has('#sheet [data-dg-people]', 'new') && !note() && has('#sheet [data-dg-move]', 'move to zoe’s waiting for'), chosen());
+  zoe.click();
+  check('…pressed, they stay chosen with the field cleared', f().elements.person.value === '' && chosen() === 'Zoe Quinn' && row().children.length === 9 && !slot());
+  await type('Taunya');
+  await type('');
+  check('clearing the field: the new chip is gone, and so is every chip that came with the typing', !slot() && row().children.length === 8 && !$('#sheet [data-dg-temp]') && !chosen() && !$('#sheet [data-near]') && !note(), row().children.length);
+  await type('Taunya');
+  jodi.click();
+  check('picking a chip clears the field and takes the new chip away', f().elements.person.value === '' && !slot() && chosen() === 'Jodi Park' && row().children.length === 8);
+  // Said for a screen reader once the typing pauses, not letter by letter.
+  const live = () => $('#sheet [data-dg-who-live]').textContent;
+  await type('Tau');
+  const early = live();
+  await type('Taunya'); await wait(900);
+  const said = live();
+  await type('Taunya B');
+  check('a polite live region says "New person: Taunya" once the typing pauses, not at every letter', $('#sheet [data-dg-who-live]').getAttribute('aria-live') === 'polite' && early === '' && said === 'New person: Taunya' && live() === said, `${early}|${said}|${live()}`);
+  // Typing only previews: nobody is made by typing, by a send button, or by Cancel.
+  $('#sheet [data-via=in_person]').click();
+  check('typing and "I already told them" add nobody', T().people.length === 10 && !T().people.some((p) => /taunya/i.test(p.name)), names());
+  $('#sheet [data-cancel]').click(); await wait(60);
+  check('…nor does Cancel', T().people.length === 10 && !T().tasks.find((x) => x.id === 't2').waiting_on, names());
+  // A phone's width: a long name stays inside the row, on one line, and nothing scrolls sideways.
+  $('#sheet').style.maxWidth = '375px';
+  openDelegate(t()); await wait(80);
+  await type('Taunya Bartholomew-Richardson of the Northern Supply Company and Sons');
+  const rb = row().getBoundingClientRect(); const sb = slot().getBoundingClientRect();
+  check('narrow: a long new name is cut to fit the row, one line high, no sideways scroll', sb.right <= rb.right + 0.5 && sb.left >= rb.left - 0.5 && sb.height < 48 && $('#sheet').scrollWidth <= $('#sheet').clientWidth && has('#sheet [data-dg-slot]', 'new') && $('.dg-tag', slot()).getBoundingClientRect().right <= sb.right, `${Math.round(sb.width)} of ${Math.round(rb.width)}, ${Math.round(sb.height)} high`);
+  await type('Taunya');
+  $('#sheet [data-via=in_person]').click();
+  f().requestSubmit(); await wait(450);
+  $('#sheet').style.maxWidth = '';
+  const made = T().people.filter((p) => p.name === 'Taunya');
+  check('the Move button is what adds them: one new person, and the card waits on them', made.length === 1 && T().people.length === 11 && T().tasks.find((x) => x.id === 't2').waiting_on === made[0].id, names());
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
 }
 
 // Energy: set it, see it, filter by it.
