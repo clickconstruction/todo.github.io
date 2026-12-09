@@ -8,9 +8,10 @@
 // What belongs to one day lives on that day's row, beside Six's list: daily_reviews.focus is still the one
 // list of cards picked for the day (Six, the Daily review's focus and the buckets all show it), and
 // daily_reviews.buckets says which bucket each card sits in (`of`), which labels are ticked (`ticked`),
-// which buckets were skipped (`skipped`) and how the day stood (`record`). A card with no bucket lands in
+// which buckets were skipped (`skipped`), the minutes spent in a bucket that has a time goal (`minutes`, and
+// `timing` while its timer runs) and how the day stood (`record`). A card with no bucket lands in
 // the bucket marked for Six's cards. Each piece is changed through its own database function (bucket_tick,
-// bucket_skip, bucket_place, bucket_record, bucket_carry, bucket_uncarry), so two devices never overwrite
+// bucket_skip, bucket_place, bucket_minutes, bucket_timer, bucket_record, bucket_carry, bucket_uncarry), so two devices never overwrite
 // each other's day.
 import { db, app, sb, run, esc, byId, onHoldTagFor } from './state.js';
 import { isDaily, isCheck, onDay, isTicked } from './dailies.js';
@@ -25,7 +26,7 @@ export const GATE = 'nudge';
 export const todayKey = () => dayKey(new Date());
 const backKey = (key, n) => { const d = new Date(`${key}T12:00:00`); d.setDate(d.getDate() - n); return dayKey(d); };
 export const reviewRow = (key = todayKey()) => (db.dailyReviews || []).find((r) => r.day === key) || null;
-const EMPTY = () => ({ of: {}, ticked: [], skipped: {}, record: {}, carried_lines: [], lines_carried_at: null });
+const EMPTY = () => ({ of: {}, ticked: [], skipped: {}, minutes: {}, timing: {}, record: {}, carried_lines: [], lines_carried_at: null });
 export const bagOf = (key = todayKey()) => ({ ...EMPTY(), ...((reviewRow(key) || {}).buckets || {}) });
 
 // The buckets in order; the rest of the lists is always last.
@@ -68,9 +69,11 @@ export function linesOf(b, key = todayKey()) {
 // Where the day stands: every bucket with its lines, its state and its count.
 export function dayState(key = todayKey()) {
   const bag = bagOf(key);
-  const list = liveBuckets().map((b) => ({ id: b.id, name: b.name, kind: b.kind, six: b.six, skipped: !!bag.skipped[b.id], lines: linesOf(b, key), bucket: b }));
+  const at = Date.now();
+  // A bucket with a time goal: the minutes written down today, and the run of its timer while it is going.
+  const list = liveBuckets().map((b) => ({ id: b.id, name: b.name, kind: b.kind, six: b.six, skipped: !!bag.skipped[b.id], lines: linesOf(b, key), bucket: b, goal: b.kind === 'rest' ? 0 : b.minutes || 0, minutes: R.minutesNow(bag.minutes[b.id], b.minutes ? bag.timing[b.id] : null, at) }));
   const g = R.gate(list, GATE);
-  return { key, openId: g.openId, through: g.through, rows: g.rows.map((r, i) => ({ ...r, lines: list[i].lines, bucket: list[i].bucket, skippedAt: bag.skipped[r.id] || null })) };
+  return { key, openId: g.openId, through: g.through, rows: g.rows.map((r, i) => ({ ...r, lines: list[i].lines, bucket: list[i].bucket, skippedAt: bag.skipped[r.id] || null, timing: r.goal ? bag.timing[r.id] || null : null })) };
 }
 
 // ---------- one look per draw ----------
@@ -111,7 +114,7 @@ export function nudge(st = frame()) {
   return `“${open.name}” is still open${open.total ? ` · ${open.done} of ${open.total}` : ''}`;
 }
 export const forgetPour = () => { pour = null; last = null; nudgedAt = null; };
-export const __resetBuckets = () => { pour = null; last = null; carriedFor = null; nudgedAt = null; }; // the smoke suite: a fresh day
+export const __resetBuckets = () => { pour = null; last = null; carriedFor = null; nudgedAt = null; if (ticker) { clearInterval(ticker); ticker = null; } }; // the smoke suite: a fresh day
 
 // ---------- the day's row, here first, then in the database ----------
 function localRow(key) {
@@ -140,6 +143,47 @@ async function change(key, name, args, local) {
 }
 export const tickLabel = (lineId, on, key = todayKey()) => change(key, 'bucket_tick', { p_line: lineId, p_on: on }, (bag) => { bag.ticked = on ? [...new Set([...bag.ticked, lineId])] : bag.ticked.filter((x) => x !== lineId); });
 export const skipBucket = (bucketId, on, key = todayKey()) => change(key, 'bucket_skip', { p_bucket: bucketId, p_on: on }, (bag) => { bag.skipped = { ...bag.skipped }; if (on) bag.skipped[bucketId] = new Date().toISOString(); else delete bag.skipped[bucketId]; });
+// Minutes in a bucket with a time goal. setMinutes() writes the day's total down (a correction, or "+15");
+// timer() starts or stops its timer. One timer runs at a time: starting one stops the other and keeps its
+// minutes. The database does the sums with its own clock; this is the same sum, drawn at once.
+const elapsed = (since) => (since ? Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60000)) : 0);
+export const setMinutes = (bucketId, n, key = todayKey()) => change(key, 'bucket_minutes', { p_bucket: bucketId, p_minutes: n }, (bag) => { bag.minutes = { ...bag.minutes, [bucketId]: n }; });
+export const timer = (bucketId, on, key = todayKey()) => change(key, 'bucket_timer', { p_bucket: bucketId, p_on: on }, (bag) => {
+  bag.minutes = { ...bag.minutes }; bag.timing = { ...bag.timing };
+  Object.keys(bag.timing).filter((id) => (on ? id !== bucketId : id === bucketId)).forEach((id) => { bag.minutes[id] = (bag.minutes[id] || 0) + elapsed(bag.timing[id]); delete bag.timing[id]; });
+  if (on && !bag.timing[bucketId]) bag.timing[bucketId] = new Date().toISOString();
+});
+// While a timer runs the page's clock counts by the second (its text only), and once a minute, or when the
+// goal is reached, the numbers are drawn again: the whole page on the buckets page, only the gauge anywhere
+// else (other pages have their own rules about redrawing), and never while a sheet is open, a field has the
+// focus or something is being pressed.
+let ticker = null;
+let tickStamp = '';
+const runningNow = () => frame().rows.filter((r) => r.timing);
+const stampOf = (st) => st.rows.map((r) => `${r.state}:${r.minutes || 0}:${r.timing || ''}`).join('|');
+export const clockText = (since) => { const s = Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const busy = () => {
+  const el = document.activeElement;
+  const typing = !!el && !!el.tagName && (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable) && !(el.closest('dialog') && !el.closest('dialog').open);
+  return typing || !!document.querySelector('dialog[open]') || !!document.querySelector(':active');
+};
+function onTick() {
+  if (!app.user || !runningNow().length) { clearInterval(ticker); ticker = null; return; }
+  document.querySelectorAll('[data-bk-clock]').forEach((el) => { el.textContent = clockText(el.dataset.bkClock); });
+  const stamp = stampOf(dayState());
+  if (stamp === tickStamp || busy()) return; // busy: the same look next second
+  tickStamp = stamp;
+  if (location.hash.startsWith('#buckets')) { app.render(); return; }
+  const a = document.querySelector('a[data-nav="buckets"]');
+  if (a) { beginDraw(); a.innerHTML = gaugeHtml(); endDraw(); }
+  syncRecordSoon();
+}
+// Called after every draw: the ticker runs only while a timer does.
+export function ensureTicker() {
+  if (!hasBuckets() || !runningNow().length) { if (ticker) { clearInterval(ticker); ticker = null; } return; }
+  tickStamp = stampOf(frame());
+  if (!ticker) ticker = setInterval(onTick, window.__bkTickMs || 1000);
+}
 // Cards into a bucket. placeHere() only says so on this screen (before the cards land on the day's list, so
 // they are never drawn in the wrong bucket); placeCards() also tells the database.
 export function placeHere(ids, bucketId, key = todayKey()) { const bag = localRow(key).buckets; bag.of = { ...bag.of }; ids.forEach((id) => { bag.of[id] = bucketId; }); }
@@ -238,9 +282,13 @@ const RING = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"
 const LOCK = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><rect x="2.2" y="5.4" width="7.6" height="5.2" rx="1.2" fill="currentColor"/><path d="M3.9 5.4V3.9a2.1 2.1 0 0 1 4.2 0v1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
 export const MARK = { full: '✓', skipped: '↷', open: '▸', empty: '▸', waiting: RING, locked: LOCK, later: GATE === 'lock' ? LOCK : RING, rest: '▸' };
 export const WORD = { full: 'full', skipped: 'not today', open: 'filling', empty: 'nothing in it yet', waiting: 'after the open one', locked: 'locked', later: 'after the buckets', rest: 'open' };
-export const countOf = (r) => (r.kind === 'rest' ? (r.state === 'rest' ? 'open' : '') : r.state === 'skipped' ? (r.total ? `${r.done} of ${r.total}` : 'skipped') : r.total ? `${r.done} of ${r.total}` : '0');
-export const fillOf = (r) => (r.kind === 'rest' ? (r.state === 'rest' ? 100 : 0) : r.total ? Math.round((r.done / r.total) * 100) : 0);
-const spoken = (rows) => `Today’s buckets. ${rows.map((r) => `${r.name}: ${WORD[r.state]}${r.kind !== 'rest' && r.total ? `, ${r.done} of ${r.total}` : ''}`).join('. ')}.`;
+// A bucket with a time goal shows its minutes when they are the further along (or all there is to show).
+const ticksPart = (r) => (r.total ? r.done / r.total : 0);
+const minsPart = (r) => (r.goal ? Math.min(1, r.minutes / r.goal) : 0);
+export const byMinutes = (r) => !!r.goal && (r.by === 'minutes' || !r.total || !!r.timing || (r.by !== 'ticks' && minsPart(r) > ticksPart(r)));
+export const countOf = (r) => (r.kind === 'rest' ? (r.state === 'rest' ? 'open' : '') : byMinutes(r) ? `${r.minutes}/${r.goal}m` : r.state === 'skipped' ? (r.total ? `${r.done} of ${r.total}` : 'skipped') : r.total ? `${r.done} of ${r.total}` : '0');
+export const fillOf = (r) => (r.kind === 'rest' ? (r.state === 'rest' ? 100 : 0) : Math.round(Math.max(ticksPart(r), minsPart(r)) * 100));
+const spoken = (rows) => `Today’s buckets. ${rows.map((r) => `${r.name}: ${WORD[r.state]}${r.kind !== 'rest' && r.total ? `, ${r.done} of ${r.total}` : ''}${r.goal ? `, ${R.minutesLine(r)}${r.timing ? ', timer running' : ''}` : ''}`).join('. ')}.`;
 const lit = (id) => { const p = pouring(); return p ? (p.from === id ? ' poured' : p.to === id ? ' opening' : '') : ''; };
 
 // The sidebar's gauge: one stepped row per bucket (each a little further in, as a cascade), with its name,
@@ -250,7 +298,7 @@ export const nextIn = (r) => { const l = r && r.kind !== 'rest' ? (r.lines || []
 export function gaugeHtml() {
   if (!hasBuckets()) return '<span class="tab-icon">🪣</span><span>Day buckets</span>';
   const { rows, openId } = frame();
-  return `<span class="gz" role="img" aria-label="${esc(spoken(rows))}">${rows.map((r, i) => `<span class="gz-row ${r.state}${r.id === openId ? ' on' : ''}${lit(r.id)}" style="--i:${i};--fill:${fillOf(r)}%" title="${esc(`${r.name}: ${WORD[r.state]}`)}"><i class="gz-fill"></i><span class="gz-mark">${MARK[r.state]}</span><span class="gz-name">${esc(r.name)}</span><span class="gz-n">${countOf(r)}</span></span>${r.id === openId && (nextIn(r) || r.state === 'empty') ? `<span class="gz-next" style="--i:${i}">${nextIn(r) ? `next: ${esc(nextIn(r))}` : 'nothing in it yet'}</span>` : ''}`).join('')}</span>`;
+  return `<span class="gz" role="img" aria-label="${esc(spoken(rows))}">${rows.map((r, i) => `<span class="gz-row ${r.state}${r.id === openId ? ' on' : ''}${r.timing ? ' timing' : ''}${lit(r.id)}" style="--i:${i};--fill:${fillOf(r)}%" title="${esc(`${r.name}: ${WORD[r.state]}`)}"><i class="gz-fill"></i><span class="gz-mark">${MARK[r.state]}</span><span class="gz-name">${esc(r.name)}</span><span class="gz-n">${countOf(r)}</span></span>${r.id === openId && (nextIn(r) || r.state === 'empty') ? `<span class="gz-next" style="--i:${i}">${nextIn(r) ? `next: ${esc(nextIn(r))}` : 'nothing in it yet'}</span>` : ''}`).join('')}</span>`;
 }
 // With the sidebar's Do group folded shut, the group's head still says where the day stands.
 export function miniHtml() {
@@ -266,8 +314,8 @@ export function stripHtml() {
   if (!hasBuckets()) return '';
   const { rows, openId } = frame();
   return `<a class="bk-strip" href="#buckets" aria-label="${esc(spoken(rows))}">${rows.map((r) => (r.id === openId
-    ? `<span class="bs-seg on ${r.state}${lit(r.id)}" style="--fill:${fillOf(r)}%"><i class="bs-fill"></i><span class="bs-mark">${MARK[r.state]}</span><b class="bs-name">${esc(r.name)}</b><span class="bs-n">${countOf(r)}</span></span>`
-    : `<span class="bs-seg ${r.state}${lit(r.id)}"><span class="bs-mark">${MARK[r.state]}</span></span>`)).join('')}</a>`;
+    ? `<span class="bs-seg on ${r.state}${r.timing ? ' timing' : ''}${lit(r.id)}" style="--fill:${fillOf(r)}%"><i class="bs-fill"></i><span class="bs-mark">${MARK[r.state]}</span><b class="bs-name">${esc(r.name)}</b><span class="bs-n">${countOf(r)}</span></span>`
+    : `<span class="bs-seg ${r.state}${r.timing ? ' timing' : ''}${lit(r.id)}"><span class="bs-mark">${MARK[r.state]}</span></span>`)).join('')}</a>`;
 }
 
 // ---------- the structure: buckets and their lines (put away, never deleted) ----------

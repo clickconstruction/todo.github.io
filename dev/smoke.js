@@ -101,7 +101,7 @@ async function dayBuckets(check) {
   check('rules: the day’s cards go in bucket order, a card with no bucket where Six’s land', R.groupFocus(['a', 'b', 'c', 'd'], { a: 'b3', c: 'b1' }, day({}, { six: true }, {})).join() === 'c,b,d,a', R.groupFocus(['a', 'b', 'c', 'd'], { a: 'b3', c: 'b1' }, day({}, { six: true }, {})).join());
 
   // ----- the plain seed: no buckets yet -----
-  const { app } = await import('/js/state.js');
+  const { app, db } = await import('/js/state.js');
   const { loadAll } = await import('/js/data.js');
   const { __resetBuckets } = await import('/js/buckets.js');
   const until = async (fn, ms = 3000) => { for (let i = 0; i < ms / 50 && !fn(); i++) await wait(50); return fn(); };
@@ -120,8 +120,13 @@ async function dayBuckets(check) {
 
   // ----- a day tried by hand -----
   window.__mock.reset(); window.__mock.demoDay(); __resetBuckets();
+  g = R.gate(day({ lines: L(0), goal: 45, minutes: 45 }, { lines: L(1, 0), goal: 30, minutes: 10 }, { lines: L(1), goal: 20, minutes: 0 }));
+  check('rules: a bucket with a time goal is full at its minutes or when every line is ticked, whichever comes first', states(g) === 'full,open,full,later' && g.rows[0].by === 'minutes' && g.rows[1].by === null && g.rows[1].minutes === 10 && g.rows[2].by === 'ticks' && R.gate(day({ lines: L(0), minutes: 500 })).rows[0].state === 'open', `${states(g)} ${g.rows.map((r) => r.by).join()}`);
+  g = R.gate(day({ lines: [], goal: 45, minutes: 20 }));
+  check('rules: a time goal with no lines is something to finish; the record keeps the minutes and how it filled', states(g) === 'open,later' && R.recordOf(g.rows).b1.minutes === 20 && R.recordOf(R.gate(day({ lines: [], goal: 45, minutes: 50 })).rows).b1.by === 'minutes' && R.minutesNow(10, '2026-12-09T10:00:00Z', Date.parse('2026-12-09T10:07:40Z')) === 17 && R.minutesLine(g.rows[0]) === '20 of 45 min', JSON.stringify(R.recordOf(g.rows)));
   const tb = T();
   const todayRow = () => tb.daily_reviews.find((r) => r.day === new Date().toLocaleDateString('sv'));
+  window.__bkTickMs = 100; // a running timer is looked at ten times a second here
   await loadAll(); await go('#inbox');
   await until(() => !!(todayRow().buckets || {}).lines_carried_at && $$('.gz-row', gauge()).length === 4);
   check('the gauge is in the sidebar on any page: four stepped rows, the open one marked, the rest waiting', rows().length === 4 && /^open on\|.*keep me level 2 of 3/i.test(rows()[0]) && /^waiting\|/.test(rows()[1]) && /^waiting\|/.test(rows()[2]) && /^later\|/.test(rows()[3]) && parseFloat(getComputedStyle($$('.gz-row', gauge())[2]).marginLeft) > parseFloat(getComputedStyle($$('.gz-row', gauge())[1]).marginLeft), rows().join(' / '));
@@ -153,6 +158,26 @@ async function dayBuckets(check) {
   check('Not today: skipped (not full), the next opens, and it can be taken back', !!todayRow().buckets.skipped.bk2 && bk('bk2').classList.contains('skipped') && !bk('bk2').classList.contains('full') && bk('bk3').classList.contains('on') && !!$('[data-bk="unskip"]', bk('bk2')) && /^skipped/.test(rows()[1]), rows().join(' / '));
   await until(() => todayRow().buckets.record.bk2.state === 'skipped', 2000);
   check('the record says skipped', todayRow().buckets.record.bk2.state === 'skipped' && todayRow().buckets.record.bk2.done === 0);
+  // Minutes: a bucket with a time goal also fills by the time spent in it
+  const mins = () => (todayRow().buckets.minutes || {}).bk3 || 0;
+  check('a bucket with a time goal shows its minutes, a timer and a quick add; the others show none', has('.bk[data-bucket="bk3"] .bk-time', '0 of 45 min', 'start', '＋15 min', 'fills at 45 min, or when every line is ticked') && $$('.bk-time').length === 1 && /time goal: 45 min/i.test($('.bk-menu', bk('bk3')).textContent), text('.bk[data-bucket="bk3"] .bk-time'));
+  $('[data-bk="add-min"]', bk('bk3')).click(); await until(() => mins() === 15 && has('#toast', '15 minutes added'));
+  check('＋15 min writes them down for the day, with Undo; the gauge counts minutes when they are the further along', has('.bk[data-bucket="bk3"] .bk-time', '15 of 45 min', 'go on') && has('#toast', 'undo') && /^open on\|.*15\/45m/.test(rows()[2]) && getComputedStyle(bk('bk3')).getPropertyValue('--fill').trim() === '33%', rows().join(' / '));
+  $('[data-bk="timer-start"]', bk('bk3')).click(); await until(() => !!(todayRow().buckets.timing || {}).bk3 && !!$('[data-bk="timer-stop"]', bk('bk3')));
+  check('Start runs a timer: kept on the day’s row, a clock on Stop, and the gauge marks it', /^\d+:\d\d$/.test(text('[data-bk-clock]')) && $$('.gz-row', gauge())[2].classList.contains('timing') && mins() === 15, text('[data-bk-clock]'));
+  // 31 minutes go by (on the server and here): the goal is reached while the timer runs
+  const ago = new Date(Date.now() - 31 * 60000).toISOString();
+  todayRow().buckets.timing.bk3 = ago; db.dailyReviews.find((r) => r.day === todayRow().day).buckets.timing.bk3 = ago;
+  await until(() => bk('bk3') && bk('bk3').classList.contains('full'), 2500);
+  check('the minutes reaching the goal fill the bucket, with no click: full by time, and the day is through', bk('bk3').classList.contains('full') && has('.bk[data-bucket="bk3"]', 'full · 46 min', 'filled by time') && bk('bk4').classList.contains('rest') && /^full.*46\/45m/.test(rows()[2]), rows().join(' / '));
+  await until(() => ((todayRow().buckets.record || {}).bk3 || {}).by === 'minutes', 2500);
+  check('the record says it was filled by minutes', todayRow().buckets.record.bk3.state === 'full' && todayRow().buckets.record.bk3.by === 'minutes' && todayRow().buckets.record.bk3.goal === 45, JSON.stringify(todayRow().buckets.record.bk3));
+  // the number is a button: it stops the timer (keeping its minutes) and asks for the right figure
+  $('[data-bk="set-min"]', bk('bk3')).click(); await until(() => $('#sheet2').open && mins() === 46);
+  check('correcting the minutes stops the timer first and keeps what it counted', !(todayRow().buckets.timing || {}).bk3 && mins() === 46 && $('#sheet2 [name=answer]').value === '46');
+  $('#sheet2 [name=answer]').value = '15'; $('#sheet2 form').requestSubmit(); await until(() => mins() === 15 && bk('bk3').classList.contains('on'));
+  document.activeElement && document.activeElement.blur && document.activeElement.blur();
+  check('set back under the goal, the bucket is open again', mins() === 15 && bk('bk3').classList.contains('open') && !bk('bk4').classList.contains('on') && !$('[data-bk-clock]') && !$('.gz-row.timing'), rows().join(' / '));
   // a label, added in a sheet; a line moved; nothing deleted
   $('[data-bk="add-label"]', bk('bk3')).click(); await until(() => $('#sheet2').open);
   $('#sheet2 [name=title]').value = 'Clear the desk first'; $('#sheet2 form').requestSubmit(); await until(() => has('.bk[data-bucket="bk3"]', 'clear the desk first'));
@@ -175,7 +200,7 @@ async function dayBuckets(check) {
   // Customize hides it
   app.settings = { ...app.settings, sidebar: { hidden: ['buckets'] } }; (await import('/js/router.js')).render(); await wait(50);
   check('Customize → Hide takes the gauge out of the sidebar', gauge().classList.contains('nav-hidden') && getComputedStyle(gauge()).display === 'none');
-  app.settings = { ...app.settings, sidebar: {} }; __resetBuckets();
+  app.settings = { ...app.settings, sidebar: {} }; __resetBuckets(); window.__bkTickMs = 0;
   await wait(350); window.__sixPollMs = 0; // the poll has seen the page is no longer Six and stopped
 }
 

@@ -117,7 +117,7 @@
     tables.day_buckets.push(
       B({ id: 'bk1', name: 'Keep me level', sort: 0 }),
       B({ id: 'bk2', name: 'Must happen today', sort: 1, six: true }),
-      B({ id: 'bk3', name: 'Move one project', sort: 2 }),
+      B({ id: 'bk3', name: 'Move one project', sort: 2, minutes: 45 }),
       B({ id: 'bk4', name: 'Everything else', sort: 3, kind: 'rest' }),
     );
     const L = (o) => ({ ...DEFAULTS.day_bucket_lines(), user_id: uid, sort: 0, ...stamp(-30), ...o });
@@ -306,6 +306,7 @@
     if (before && before.kind !== r.kind) return 'A bucket keeps its kind.';
     if (r.kind === 'rest' && !r.archived_at && tables.day_buckets.some((x) => x.user_id === r.user_id && x.kind === 'rest' && !x.archived_at && x.id !== r.id)) return 'One bucket is the rest of your lists.';
     if (r.kind === 'rest' && r.six) return 'The rest of your lists holds no cards.';
+    if (r.minutes != null && (!Number.isInteger(r.minutes) || r.minutes < 1 || r.minutes > 600 || r.kind === 'rest')) return 'A time goal is a number of minutes, from 1 to 600.';
     return null;
   }
   function bucketLineGuard(r, before) {
@@ -410,7 +411,7 @@
     calendars: () => ({ color: '#1D9E75', enabled: true, sort: 0, last_ok_at: null, last_error: null, event_count: null, archived_at: null }),
     user_settings: () => ({ due_minutes: 1020, defer_minutes: 0, planned_minutes: 540, forecast_tag_id: null, distance_place_id: null, timezone: null, review_day: 5, review_minutes: 900, review_notify: true, review_notified_at: null, trigger_hidden: [], trigger_custom: [], purpose: '', purpose_read_at: null, vision: '', vision_year: null, vision_read_at: null, waiting_followup_days: 7, daily_notify: false, daily_minutes: 420, daily_weekdays_only: true, daily_notified_at: null, horizons_quarter_at: null, horizons_year_at: null, horizons_month_at: null, sidebar: {}, matrix_urgent_days: 7, todo_folder: null, folder_shortcut: 'Open in Finder' }),
     daily_reviews: () => ({ started_at: null, shutdown_at: null, focus: [], carried: [], carried_at: null, buckets: {} }),
-    day_buckets: () => ({ kind: 'lines', six: false, archived_at: null }),
+    day_buckets: () => ({ kind: 'lines', six: false, minutes: null, archived_at: null }),
     day_bucket_lines: () => ({ task_id: null, title: '', day: null, carried_from: null, archived_at: null }),
     slipbox_notes: () => ({ body: '', source: '', source_url: null, kind: 'fleeting', from_task_id: null, reading_task_id: null, processed_at: null, archived_at: null }),
     review_sessions: () => ({ title: 'Full Review', scope: {}, current_item: null, status: 'active', agent_seen_at: null, agent_status: '', finished_at: null }),
@@ -577,7 +578,7 @@
         touch();
         // Day buckets: what belongs to one day lives on that day's row (daily_reviews.buckets), changed one
         // piece at a time so two devices never overwrite each other. Not in the database yet.
-        if (/^bucket_(tick|skip|place|record|carry|uncarry)$/.test(name)) {
+        if (/^bucket_(tick|skip|place|minutes|timer|record|carry|uncarry)$/.test(name)) {
           const day = args.p_day;
           const fail = (message) => ({ data: null, error: { message } });
           if (!/^\d{4}-\d{2}-\d{2}$/.test(day || '')) return fail('Which day?');
@@ -585,7 +586,7 @@
           const liveBucket = (bid) => tables.day_buckets.find((x) => x.id === bid && x.user_id === uid && !x.archived_at && x.kind === 'lines');
           let r = tables.daily_reviews.find((x) => x.day === day && x.user_id === uid);
           const row = () => { if (!r) { r = { ...DEFAULTS.daily_reviews(), id: id(), user_id: uid, day, created_at: now(), updated_at: now() }; tables.daily_reviews.push(r); } return r; };
-          const bk = { of: {}, ticked: [], skipped: {}, record: {}, carried_lines: [], lines_carried_at: null, ...((r && r.buckets) || {}) };
+          const bk = { of: {}, ticked: [], skipped: {}, minutes: {}, timing: {}, record: {}, carried_lines: [], lines_carried_at: null, ...((r && r.buckets) || {}) };
           const out = () => { row().buckets = bk; r.updated_at = now(); return { data: JSON.parse(JSON.stringify(r)), error: null }; };
           if (name === 'bucket_tick') {
             const l = tables.day_bucket_lines.find((x) => x.id === args.p_line && x.user_id === uid);
@@ -599,6 +600,23 @@
             if (!liveBucket(args.p_bucket)) return fail('That bucket isn’t yours.');
             bk.skipped = { ...bk.skipped };
             if (args.p_on) bk.skipped[args.p_bucket] = bk.skipped[args.p_bucket] || now(); else delete bk.skipped[args.p_bucket];
+            return out();
+          }
+          // Minutes spent in a bucket that has a time goal: the day's total written down, or a timer. The
+          // database's clock does the sum, one timer runs at a time, and a stopped timer's whole minutes are kept.
+          if (name === 'bucket_minutes' || name === 'bucket_timer') {
+            const b = liveBucket(args.p_bucket);
+            if (!b) return fail('That bucket isn’t yours.');
+            if (!b.minutes) return fail('That bucket has no time goal.');
+            bk.minutes = { ...bk.minutes }; bk.timing = { ...bk.timing };
+            const stop = (bid) => { const since = bk.timing[bid]; if (!since) return; bk.minutes[bid] = (bk.minutes[bid] || 0) + Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60000)); delete bk.timing[bid]; };
+            if (name === 'bucket_minutes') {
+              if (!Number.isInteger(args.p_minutes) || args.p_minutes < 0 || args.p_minutes > 1440) return fail('Minutes are a whole number, 0 to 1440.');
+              stop(b.id); // what is written down is the whole of it
+              bk.minutes[b.id] = args.p_minutes;
+              return out();
+            }
+            if (args.p_on) { Object.keys(bk.timing).filter((x) => x !== b.id).forEach(stop); bk.timing[b.id] = bk.timing[b.id] || now(); } else stop(b.id);
             return out();
           }
           if (name === 'bucket_place') {

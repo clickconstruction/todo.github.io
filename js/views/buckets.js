@@ -10,7 +10,7 @@ import { isDaily, isCheck, tickDaily, summary, tierLabel } from '../dailies.js';
 import { isOverdue, isDueToday, fmtDate, startOfToday, addDays } from '../dates.js';
 import { dayKey } from '../daily-rules.js';
 import { titleHtml } from '../rows.js';
-import { canTick } from '../bucket-rules.js';
+import { canTick, minutesLine } from '../bucket-rules.js';
 import { SIX, listOf, addMany, createAndAdd, setList } from './six.js';
 import { openSixPicker } from '../six-picker.js';
 import * as B from '../buckets.js';
@@ -50,6 +50,7 @@ function menuHtml(r, i, n) {
   const b = r.bucket;
   return `<details class="head-menu bk-menu"><summary class="icon-btn" aria-label="More for ${esc(r.name)}">⋯</summary><div class="menu">
     <button type="button" data-bk="rename" data-bucket="${r.id}">Rename</button>
+    <button type="button" data-bk="goal" data-bucket="${r.id}">${b.minutes ? `Time goal: ${b.minutes} min` : 'Time goal…'}<span class="hint">${b.minutes ? 'Change it, or take it off' : 'Minutes that fill it too, as well as its ticks'}</span></button>
     <button type="button" data-bk="up" data-bucket="${r.id}" ${i === 0 ? 'disabled' : ''}>Move up<span class="hint">It fills before the one below</span></button>
     <button type="button" data-bk="down" data-bucket="${r.id}" ${i >= n - 1 ? 'disabled' : ''}>Move down</button>
     ${b.six ? '<span class="bk-menu-note hint">Six’s cards land here</span>' : `<button type="button" data-bk="six" data-bucket="${r.id}">Six’s cards land here<span class="hint">A card added in Six or the Daily review goes in this bucket</span></button>`}
@@ -72,13 +73,20 @@ function bucketHtml(r, i, st, lineCount) {
     </section>`;
   }
   const locked = r.state === 'locked';
-  const state = r.state === 'skipped' ? '<span class="chip bk-skipchip">not today</span>' : r.state === 'full' ? '<span class="chip ok">full</span>' : locked || r.state === 'waiting' ? `<span class="hint bk-lockword">${locked ? 'opens ' : ''}after “${esc(above ? above.name : 'the one above')}”</span>` : '';
+  // A time goal: the minutes spent today, a timer, a quick "+15", and the number itself to correct it.
+  const time = r.goal ? `<div class="bk-time${r.timing ? ' running' : ''}">
+      <button type="button" class="bk-min" data-bk="set-min" data-bucket="${r.id}" title="Correct today’s minutes" aria-label="${esc(`${minutesLine(r)}. Correct it`)}"><span aria-hidden="true">⏱</span> <b>${r.minutes}</b> of ${r.goal} min</button>
+      ${r.timing ? `<button type="button" class="btn small bk-stop" data-bk="timer-stop" data-bucket="${r.id}">■ Stop · <span data-bk-clock="${esc(r.timing)}">${B.clockText(r.timing)}</span></button>` : `<button type="button" class="btn small" data-bk="timer-start" data-bucket="${r.id}">▶ ${r.minutes ? 'Go on' : 'Start'}</button>`}
+      <button type="button" class="link-btn" data-bk="add-min" data-bucket="${r.id}" data-n="15">＋15 min</button>
+      <span class="hint bk-time-why">${r.by === 'minutes' ? 'filled by time' : r.by === 'ticks' ? '' : r.total ? `fills at ${r.goal} min, or when every line is ticked` : `fills at ${r.goal} min`}</span></div>` : '';
+  const state = r.state === 'skipped' ? '<span class="chip bk-skipchip">not today</span>' : r.state === 'full' ? `<span class="chip ok">full${r.by === 'minutes' ? ` · ${r.minutes} min` : ''}</span>` : locked || r.state === 'waiting' ? `<span class="hint bk-lockword">${locked ? 'opens ' : ''}after “${esc(above ? above.name : 'the one above')}”</span>` : '';
   const emptyWord = !r.lines.length ? `<li class="bk-none hint">${r.state === 'empty' ? 'Nothing in here today, so there is nothing to finish. Add a line, or say Not today.' : 'Nothing in here today.'}</li>` : '';
   return `<section class="bk ${r.state}${on ? ' on' : ''}${lit}" style="--i:${i};--fill:${B.fillOf(r)}%" data-bucket="${r.id}" aria-label="${esc(`${r.name}: ${B.WORD[r.state]}${r.total ? `, ${r.done} of ${r.total}` : ''}`)}">
     <header class="bk-head">${mark}<h2 class="bk-name">${esc(r.name)}</h2><span class="bk-n">${r.total ? `${r.done} of ${r.total}` : ''}</span>${state}${menuHtml(r, i, lineCount)}</header>
     <div class="bk-bar" aria-hidden="true"><i></i></div>
+    ${time}
     ${historyHtml(r, st.key)}
-    <ul class="bk-lines">${r.lines.map((l) => lineHtml(l, r)).join('')}${emptyWord}</ul>
+    <ul class="bk-lines">${r.lines.map((l) => lineHtml(l, r)).join('')}${r.goal && !r.lines.length ? '' : emptyWord}</ul>
     <div class="bk-foot"><span class="bk-adds"><button type="button" class="link-btn" data-bk="add-card" data-bucket="${r.id}">＋ Card</button><button type="button" class="link-btn" data-bk="add-daily" data-bucket="${r.id}">＋ Daily</button><button type="button" class="link-btn" data-bk="add-label" data-bucket="${r.id}">＋ Label</button></span>
       ${on ? `<button type="button" class="btn small" data-bk="skip" data-bucket="${r.id}" title="Set this bucket aside for today. It is recorded as skipped, not full, and the next one opens.">Not today</button>` : r.state === 'skipped' ? `<button type="button" class="link-btn muted" data-bk="unskip" data-bucket="${r.id}">Take it back</button>` : ''}</div>
   </section>`;
@@ -241,6 +249,42 @@ export async function bucketsAction(el) {
   if (a === 'skip') { await B.skipBucket(b.id, true, key); toast(`“${b.name}”: not today`, [{ label: 'Undo', run: () => B.skipBucket(b.id, false, key) }]); return; }
   if (a === 'unskip') { await B.skipBucket(b.id, false, key); return; }
   if (a === 'rename') { const name = await ask('Rename the bucket', { value: b.name, ok: 'Save' }); if (name && name !== b.name) await B.patchBucket(b, { name: name.slice(0, 60) }); return; }
+  if (a === 'goal') {
+    const v = await ask('Minutes that fill this bucket', { value: b.minutes ? String(b.minutes) : '', placeholder: '45', hint: 'It is full when the minutes spent today reach this, or when every line is ticked, whichever comes first. 0 takes the goal off.', ok: 'Save' });
+    if (v == null) return;
+    const n = Math.round(Number(String(v).trim()));
+    if (!Number.isFinite(n) || n < 0 || n > 600) { toast('A number of minutes, up to 600'); return; }
+    await B.patchBucket(b, { minutes: n || null });
+    toast(n ? `“${b.name}” also fills at ${n} minutes` : `“${b.name}” fills by its ticks only`);
+    return;
+  }
+  if (a === 'timer-start' || a === 'timer-stop' || a === 'add-min' || a === 'set-min') {
+    const st = B.frame();
+    const r = st.rows.find((x) => x.id === b.id);
+    if (!r || !r.goal) return;
+    if (a === 'set-min') {
+      if (r.timing) await B.timer(b.id, false, key); // stop first, so the number corrected is the whole of it
+      const now = B.frame().rows.find((x) => x.id === b.id).minutes;
+      const v = await ask(`Minutes in “${b.name}” today`, { value: String(now), hint: `Its goal is ${r.goal} minutes.`, ok: 'Save' });
+      if (v == null) return;
+      const n = Math.round(Number(String(v).trim()));
+      if (!Number.isFinite(n) || n < 0 || n > 1440) { toast('A number of minutes'); return; }
+      await B.setMinutes(b.id, n, key);
+      return;
+    }
+    // Time spent ahead of the bucket's turn counts too; the nudge says which bucket is still open.
+    const said = r.state === 'waiting' && a !== 'timer-stop' ? B.nudge(st) : '';
+    if (a === 'add-min') {
+      const add = Number(el.dataset.n) || 15;
+      const before = (B.bagOf(key).minutes || {})[b.id] || 0;
+      await B.setMinutes(b.id, before + add, key);
+      toast(said || `${add} minutes added to “${b.name}”`, [{ label: 'Undo', run: () => B.setMinutes(b.id, Math.max(0, ((B.bagOf(key).minutes || {})[b.id] || 0) - add), key) }]);
+      return;
+    }
+    await B.timer(b.id, a === 'timer-start', key);
+    if (said) toast(said);
+    return;
+  }
   if (a === 'up' || a === 'down') { await B.moveBucket(b, a === 'up' ? -1 : 1); return; }
   if (a === 'six') { await B.patchBucket(b, { six: true }); toast(`Six’s cards now land in “${b.name}”`); return; }
   if (a === 'away') { await B.patchBucket(b, { archived_at: new Date().toISOString() }); toast(`“${b.name}” put away`, [{ label: 'Undo', run: () => B.patchBucket(b, { archived_at: null }) }]); return; }
