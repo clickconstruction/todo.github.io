@@ -119,7 +119,7 @@ async function closeTitle(save) {
   }
   const old = t.title;
   const panelTitle = () => { const f = document.querySelector(`#inspector form[data-inspector-task="${t.id}"]`); return f && f.elements.title; };
-  const inPanel = (from, to) => { const f = panelTitle(); if (f && f.value === from) f.value = to; }; // the panel's own field, when it shows this card and is untouched
+  const inPanel = (from, to) => { const f = panelTitle(); if (f && f.value === from) { f.value = to; if (f.form.fitTitle) f.form.fitTitle(); } }; // the panel's own field, when it shows this card and is untouched
   t.title = value; // shown at once; the row that comes back settles it
   drawTitle(t);
   inPanel(old, value);

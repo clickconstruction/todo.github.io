@@ -50,11 +50,12 @@ function taskFieldsHtml(t, task, { inspector = false } = {}) {
     .sort((a, b) => a.name.localeCompare(b.name));
   const done = !!t.completed_at;
   return `
-    <div class="title-row">
+    <div class="title-row title-wrap">
       ${inspector && task ? `<button type="button" class="check ${done ? 'done' : ''} ${t.flagged ? 'flagged' : ''}" data-check="${task.id}" aria-label="${done ? 'Mark incomplete' : 'Complete'}">✓</button>` : ''}
-      <input type="text" name="title" value="${esc(t.title)}" placeholder="What is it?" required autocomplete="off" aria-label="Title">
+      <textarea name="title" rows="1" placeholder="What is it?" required autocomplete="off" aria-label="Title" enterkeyhint="done">${esc(t.title)}</textarea>
       <label class="flag-pill" title="Flag"><input type="checkbox" name="flagged" ${t.flagged ? 'checked' : ''}><span aria-hidden="true">⚑</span><span class="sr-only">Flagged</span></label>
     </div>
+    <button type="button" class="link-btn title-more" data-title-expand hidden>⤢ Expand</button>
     ${gainFieldHtml(t)}
     ${task && isOpen(task) && onHoldTagFor(task) ? `<p class="hold-note">⏸ Not available: tag <a href="#tag/${onHoldTagFor(task).id}">“${esc(tagLabel(onHoldTagFor(task)))}”</a> is on hold.</p>` : ''}
     ${task ? `<div class="ct-log" data-contact-log="${task.id}" ${contactLogHtml(task) ? '' : 'hidden'}>${contactLogHtml(task)}</div>` : ''}
@@ -114,9 +115,83 @@ function followUpFrom(value, task) {
   return d.toISOString();
 }
 
+// The title is one line of text in a field that wraps, so a long one is read and edited whole: the field is
+// as tall as what it holds, up to five wraps (the style sheet's max-height), and scrolls from there. At five
+// wraps an Expand button under it opens the title in a box of its own (openTitleSheet). ⏎ saves, as it did
+// when the field was one line high, and never breaks the line; a line break that comes another way (a paste,
+// a drop) becomes a space. form.fitTitle() sizes the field again after its text is set from outside.
+const oneLine = (s) => String(s || '').replace(/\s*\n\s*/g, ' ');
+function keepOneLine(ta, onEnter, after) {
+  ta.addEventListener('input', () => {
+    if (ta.value.includes('\n')) {
+      const at = oneLine(ta.value.slice(0, ta.selectionStart)).length;
+      ta.value = oneLine(ta.value);
+      ta.setSelectionRange(at, at);
+    }
+    if (after) after();
+  });
+  ta.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault(); e.stopPropagation(); // one save: the panel's own ⌘⏎ never hears this one
+    onEnter();
+  });
+  // A phone's keyboard may send no ⏎ key at all, only the line break it is about to type.
+  ta.addEventListener('beforeinput', (e) => { if (e.inputType === 'insertLineBreak' && !e.isComposing) { e.preventDefault(); onEnter(); } });
+}
+function wireTitleField(form, task) {
+  const ta = form.elements.title;
+  const more = $('[data-title-expand]', form);
+  const fit = () => {
+    if (!ta.clientWidth) return; // not drawn yet (a sheet before it opens): sized when it gets its width
+    ta.style.height = 'auto';
+    const tall = ta.scrollHeight + ta.offsetHeight - ta.clientHeight; // scrollHeight leaves the border out
+    const most = parseFloat(getComputedStyle(ta).maxHeight) || Infinity;
+    ta.style.height = `${tall}px`;
+    ta.style.overflowY = tall > most ? 'auto' : 'hidden';
+    more.hidden = tall < most - 1; // heights are whole pixels, a line is not
+  };
+  keepOneLine(ta, () => form.requestSubmit(), fit);
+  more.onclick = () => openTitleSheet(form, task);
+  // The text wraps differently when the field's width changes: the sheet opening, the window, the panel.
+  let width = ta.clientWidth;
+  if (window.ResizeObserver) new ResizeObserver(() => { if (ta.clientWidth !== width) { width = ta.clientWidth; fit(); } }).observe(ta);
+  form.fitTitle = fit;
+  fit();
+}
+
+// A long title in a box of its own, on #sheet2 so it can sit over the editor. Done puts the text back in the
+// form's title field and tells the form it changed: the panel saves it as it saves anything typed there, and
+// the editor keeps it for its Save. The panel may have been drawn again meanwhile, so its form is found fresh.
+function openTitleSheet(form, task) {
+  const dlg = $('#sheet2');
+  dlg.innerHTML = `<form method="dialog" class="title-big">
+    <h2>Title</h2>
+    <textarea name="title_big" rows="8" placeholder="What is it?" required autocomplete="off" aria-label="Title" enterkeyhint="done">${esc(form.elements.title.value)}</textarea>
+    <div class="actions"><div class="right"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Done</button></div></div>
+  </form>`;
+  const f = $('form', dlg);
+  const big = f.elements.title_big;
+  keepOneLine(big, () => f.requestSubmit());
+  $('[data-cancel]', f).onclick = () => dlg.close();
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const title = oneLine(big.value).trim();
+    dlg.close();
+    const live = form.isConnected ? form : task && document.querySelector(`#inspector form[data-inspector-task="${task.id}"]`);
+    if (!title || !live || live.elements.title.value === title) return;
+    live.elements.title.value = title;
+    live.fitTitle();
+    live.elements.title.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  dlg.showModal();
+  big.focus();
+  big.setSelectionRange(big.value.length, big.value.length);
+}
+
 // Wire behaviour shared by sheet and panel; returns collect() → { fields, tagIds } or null.
 function wireTaskForm(form, t, task, onTagsChange, stepsOpts = {}) {
   wireQuickButtons(form);
+  wireTitleField(form, task);
   wireProps(form);
   const selectedTags = wireTagPicker(form, task ? tagsFor(task.id).map((x) => x.id) : [], onTagsChange);
 
@@ -167,7 +242,7 @@ function wireTaskForm(form, t, task, onTagsChange, stepsOpts = {}) {
   return () => {
     const f = new FormData(form);
     const fields = {
-      title: (f.get('title') || '').trim(),
+      title: oneLine(f.get('title')).trim(),
       notes: f.get('notes'),
       ...collectGain(),
       project_id: form.elements.project_id.value || null, // read directly: it's disabled while it's a step
@@ -254,6 +329,7 @@ export function openEditor(task, defaults = {}, opts = {}) {
   notes.addEventListener('input', fitNotes);
   fitNotes();
   sheet.showModal();
+  form.fitTitle(); // it has its width now
   if (!task) form.elements.title.focus();
 }
 

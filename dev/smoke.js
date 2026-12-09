@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, pageSearch, projectsSearch, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, pageSearch, projectsSearch, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -1563,7 +1563,7 @@ async function fullReview(check) {
   // Edit details on a wide screen: the inspector is hidden in Full Review, so the sheet opens instead.
   window.__forceSheet = false; window.__forceWide = true;
   $('.fr-edit [data-task="fW"]').click(); await wait(200);
-  check('Edit details opens the editor on a wide screen too', $('#sheet').open && $('#sheet input[name=title]').value === 'Update my will' && $('#inspector').hidden !== false);
+  check('Edit details opens the editor on a wide screen too', $('#sheet').open && $('#sheet [name=title]').value === 'Update my will' && $('#inspector').hidden !== false);
   if ($('#sheet').open) $('#sheet').close();
   window.__forceWide = false; window.__forceSheet = true; await wait(100);
   // Rows edit in place: click Gain, type, Save, and only that field changes; a tag ticks in the picker;
@@ -5231,6 +5231,133 @@ async function inspector(check) {
   check('…and OK completes it and its steps', !!task('t6').completed_at && db.tasks.filter((k) => k.parent_id === 't6').every((k) => k.completed_at));
   (await import('/js/inspector.js')).clearSelection();
   window.__forceWide = false;
+}
+
+// A card's title in the panel and the editor: one line of text in a field that wraps and grows with it, for
+// five wraps; from there it scrolls and Expand opens it in a box of its own. Run at desktop width.
+async function titleWrap(check) {
+  const { db } = await import('/js/state.js');
+  const { openEditor } = await import('/js/editors/task.js');
+  const { select, clearSelection } = await import('/js/inspector.js');
+  const until = async (fn, ms = 3000) => { for (let i = 0; i < ms / 50 && !fn(); i++) await wait(50); return fn(); };
+  const task = (id) => db.tasks.find((t) => t.id === id);
+  const LONG = 'Did AAA refund my money and properly cancel me?';
+  const VERY = Array(12).fill(LONG).join(' ');
+  const type = (el, v) => { el.value = v; el.setSelectionRange(v.length, v.length); el.dispatchEvent(new Event('input', { bubbles: true })); };
+  const leave = (el) => el.dispatchEvent(new Event('change', { bubbles: true }));
+  const enter = (el) => { const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }); el.dispatchEvent(e); return e.defaultPrevented; };
+  const top = (el) => el.getBoundingClientRect().top;
+  const whole = (el) => el.scrollHeight <= el.clientHeight + 1; // nothing of the text is out of sight
+
+  // The panel.
+  window.__forceSheet = false; window.__forceWide = true;
+  await go('#project/p1');
+  select('task', 't1');
+  const field = () => $('#inspector form[data-inspector-task="t1"] [name=title]');
+  const more = () => $('#inspector [data-title-expand]');
+  const pcheck = () => $('#inspector [data-check="t1"]');
+  const flag = () => $('#inspector [name=flagged]');
+  await until(() => field());
+  const one = field().offsetHeight;
+  const gap = { check: top(pcheck()) - top(field()), flag: top(flag().closest('label')) - top(field()) };
+  check('the panel’s title is a field that wraps, one line high for a short title, with no Expand', field().tagName === 'TEXTAREA' && field().required && field().getAttribute('aria-label') === 'Title' && one > 40 && one < 60 && whole(field()) && more().hidden, `${field().tagName} ${one}`);
+
+  type(field(), LONG);
+  const two = field().offsetHeight;
+  check('a long title wraps: the field is taller than one line and shows all of it', two > one + 15 && whole(field()) && more().hidden, `${one} → ${two}`);
+  check('the check and the flag stay on the first line', Math.abs(top(pcheck()) - top(field()) - gap.check) < 1 && Math.abs(top(flag().closest('label')) - top(field()) - gap.flag) < 1 && gap.check > 0 && gap.check + pcheck().offsetHeight < one, `${gap.check} ${gap.flag}`);
+  const stopped = enter(field());
+  await until(() => task('t1').title === LONG);
+  check('⏎ in the title saves it and adds no line break', stopped && field().value === LONG && task('t1').title === LONG, JSON.stringify(field().value));
+
+  const f0 = field(); f0.focus();
+  type(f0, 'Call GVEC\n  about the meter\r\nbefore Friday');
+  check('a pasted line break becomes a space, and the cursor stays at the end of what was pasted', f0.value === 'Call GVEC about the meter before Friday' && f0.selectionStart === f0.value.length, JSON.stringify(f0.value));
+  f0.setSelectionRange(4, 4);
+  leave(f0);
+  await until(() => task('t1').title === 'Call GVEC about the meter before Friday' && has('#inspector .save-state', 'Saved'));
+  check('the panel saves it as one line and keeps the field and the cursor where they were', task('t1').title === 'Call GVEC about the meter before Friday' && field() === f0 && (document.activeElement !== f0 || f0.selectionStart === 4), task('t1').title);
+
+  type(field(), VERY);
+  const line = (two - one) || 25;
+  check('past five wraps the field stops growing and scrolls, and Expand is offered', field().offsetHeight <= one + 5 * line + 2 && field().offsetHeight >= one + 4 * line && !whole(field()) && !more().hidden, `${field().offsetHeight} of ${field().scrollHeight}`);
+  type(field(), LONG);
+  check('a shorter title takes the field back down and Expand away', field().offsetHeight === two && more().hidden, field().offsetHeight);
+
+  type(field(), VERY); leave(field());
+  await until(() => task('t1').title === VERY);
+  more().click();
+  const big = () => $('#sheet2 [name=title_big]');
+  check('Expand opens the whole title in a box of its own', $('#sheet2').open && !!big() && big().value === VERY && big().offsetHeight > 3 * field().offsetHeight / 2, big() && big().offsetHeight);
+  type(big(), 'Never mind\nthe refund');
+  check('the big box is one line of text too', big().value === 'Never mind the refund', JSON.stringify(big().value));
+  $('#sheet2 [data-cancel]').click();
+  await wait(100);
+  check('Cancel leaves the title as it was', !$('#sheet2').open && field().value === VERY && task('t1').title === VERY);
+  more().click();
+  type(big(), 'Ask AAA about the refund');
+  const stoppedBig = enter(big());
+  await until(() => task('t1').title === 'Ask AAA about the refund');
+  check('⏎ in the big box puts the title back in the panel, which saves it and shrinks to fit', stoppedBig && !$('#sheet2').open && field().value === 'Ask AAA about the refund' && field().offsetHeight === one && more().hidden && task('t1').title === 'Ask AAA about the refund', `${field().value} ${field().offsetHeight}`);
+
+  // The check and the flag beside a wrapped title.
+  type(field(), LONG); leave(field());
+  await until(() => task('t1').title === LONG);
+  const wasFlagged = !!task('t1').flagged;
+  flag().click();
+  await until(() => !!task('t1').flagged !== wasFlagged);
+  check('the flag beside a wrapped title still flags', !!task('t1').flagged !== wasFlagged && task('t1').title === LONG);
+  pcheck().click();
+  await until(() => task('t1').completed_at && pcheck() && pcheck().classList.contains('done'));
+  check('the check beside a wrapped title still completes', !!task('t1').completed_at && field().value === LONG && field().offsetHeight === two, field() && field().offsetHeight);
+  pcheck().click();
+  await until(() => !task('t1').completed_at && pcheck() && !pcheck().disabled);
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  clearSelection();
+
+  // The editor, as wide as a phone and then as wide as it likes.
+  window.__forceWide = false; window.__forceSheet = true;
+  const sheet = $('#sheet');
+  sheet.style.maxWidth = '375px';
+  openEditor(task('t1'));
+  const ed = () => $('#sheet #editor [name=title]');
+  await until(() => sheet.open && ed() && ed().offsetHeight > 0);
+  check('the editor’s title wraps too', ed().tagName === 'TEXTAREA' && ed().offsetHeight > one + 15 && whole(ed()) && $('#sheet [data-title-expand]').hidden, ed().offsetHeight);
+  sheet.style.maxWidth = '';
+  await until(() => ed().offsetHeight < one + 15, 1500);
+  check('with more room the field wraps again to fit', ed().offsetHeight < one + 15 && whole(ed()), ed().offsetHeight);
+  sheet.style.maxWidth = '375px';
+  await until(() => ed().offsetHeight > one + 15, 1500);
+  type(ed(), VERY);
+  $('#sheet [data-title-expand]').click();
+  check('Expand opens over the editor', sheet.open && $('#sheet2').open && big().value === VERY);
+  type(big(), 'Did AAA refund me?');
+  $('#sheet2 form').requestSubmit();
+  await wait(100);
+  check('Done puts the title in the editor, to be saved with the rest', sheet.open && !$('#sheet2').open && ed().value === 'Did AAA refund me?' && ed().offsetHeight < one + 15 && $('#sheet [data-title-expand]').hidden && task('t1').title === LONG, ed().value);
+  enter(ed());
+  await until(() => !sheet.open && task('t1').title === 'Did AAA refund me?');
+  check('⏎ in the editor’s title saves and closes, as it did', !sheet.open && task('t1').title === 'Did AAA refund me?', task('t1').title);
+  openEditor(task('t1'));
+  await until(() => sheet.open && ed() && ed().offsetHeight > 0);
+  type(ed(), 'Did AAA refund me yet?');
+  const br = new InputEvent('beforeinput', { inputType: 'insertLineBreak', bubbles: true, cancelable: true });
+  ed().dispatchEvent(br);
+  await until(() => !sheet.open && task('t1').title === 'Did AAA refund me yet?');
+  check('a phone keyboard’s line break saves too, and is never typed', br.defaultPrevented && !sheet.open && task('t1').title === 'Did AAA refund me yet?', task('t1').title);
+
+  openEditor(null);
+  await until(() => sheet.open && ed());
+  check('a new card starts with the cursor in its title', document.activeElement === ed() && ed().value === '');
+  enter(ed());
+  await wait(150);
+  check('an empty title is not saved', sheet.open && !db.tasks.some((t) => t.title === ''));
+  type(ed(), 'Renew the AAA membership\n');
+  enter(ed());
+  await until(() => !sheet.open && db.tasks.some((t) => t.title === 'Renew the AAA membership'));
+  check('a new card is saved from its title with ⏎', !sheet.open && db.tasks.some((t) => t.title === 'Renew the AAA membership'));
+  sheet.style.maxWidth = '';
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
 }
 
 // Places, location, Nearby, distance sort and inheritance.
