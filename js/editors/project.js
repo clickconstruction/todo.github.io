@@ -1,6 +1,6 @@
 // Project and folder editor sheets. Nothing is deleted: projects are completed/dropped,
 // folders archived (only once they hold no active or on-hold projects; the database enforces this too).
-import { sb, db, app, $, esc, byId, run, syncRow, toast, openSheet, bySort, PROJECT_STATUSES } from '../state.js';
+import { sb, db, app, $, esc, byId, run, syncRow, toast, openSheet, bySort, PROJECT_STATUSES, showFolder } from '../state.js';
 import { gainFieldHtml, wireGainField } from './gainField.js';
 import { insertFolder, updateProject, setLinks } from '../data.js';
 import { tagPickerHtml, wireTagPicker } from './tagPicker.js';
@@ -151,6 +151,7 @@ export function openProjectEditor(project, defaults = {}) {
     if (project) return saveProject(project, data);
     const [row] = await run(sb.from('projects').insert({ ...data.fields, sort: db.projects.length }).select());
     db.projects.push(row);
+    showFolder(row.folder_id); // a project just made is never left inside a folded folder
     await setLinks('project_tags', 'projectTags', 'project_id', row.id, data.tagIds);
     await saveReminders('project_id', row.id, data.reminders);
     if (data.files && data.files.length) await uploadFiles('project_id', row.id, data.files);

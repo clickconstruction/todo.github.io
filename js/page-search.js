@@ -36,6 +36,7 @@ const wordsOf = (el) => { const g = el.closest('[data-ps-words]'); return `${el.
 // Put the box in the title row of the page just drawn, and apply what was typed before the draw.
 export function mountPageSearch() {
   const st = S();
+  $('#view').classList.remove('ps-on'); // a page with no box is not being filtered
   if (st.hash !== location.hash) {
     Object.assign(st, { q: '', scope: 'auto', hash: location.hash, open: false, focused: false, fetched: '' }); // a new page: clean, and the keys are the page's again
     const [view, arg] = location.hash.slice(1).split('/');
@@ -85,6 +86,7 @@ function apply() {
   const head = $('.view-head', root);
   const input = $('.ps-input', box);
   const ws = words(st.q);
+  root.classList.remove('ps-on');
   $$('.ps-hide', root).forEach((el) => el.classList.remove('ps-hide'));
   $$('.ps-line, .ps-empty, #ps-results', root).forEach((el) => el.remove());
   box.classList.toggle('has-q', ws.length > 0);
@@ -102,6 +104,7 @@ function apply() {
   $$('.ps-seg', root).forEach((b) => { b.onclick = () => { st.scope = b.dataset.psScope; apply(); input.focus(); }; });
   const line = $('.ps-line', root);
   if (scope === 'page') {
+    root.classList.add('ps-on'); // filtering: a folded folder on Projects shows what matched (styles.css), and stays folded once the box is clear
     rows.forEach((r) => { if (!hits.includes(r)) r.classList.add('ps-hide'); });
     // A heading with nothing left under it goes too, and so does an emptied list.
     $$(HEADS, root).forEach((h) => {
@@ -132,7 +135,7 @@ function apply() {
 function openFirst() {
   const root = $('#view');
   const res = $('#ps-results', root);
-  const first = res ? $('.tally a, li.row, .sr-row', res) : $(ROWS_SHOWN, root);
+  const first = res ? $('.tally a, li.row, .sr-row', res) : $$(ROWS_SHOWN, root).find((r) => r.getClientRects().length); // never a row inside a folded folder
   if (!first) return;
   if (first.matches('a[href]')) { location.hash = first.getAttribute('href'); return; }
   if (first.dataset.task && app.openTask) { app.openTask(first.dataset.task); return; }

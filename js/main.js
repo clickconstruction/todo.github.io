@@ -24,6 +24,7 @@ registerCreator('project', async (name) => { const p = await insertProject(name)
 registerCreator('tag', async (label) => { const g = await ensureTag(label); return g ? { value: g.id, label: tagLabel(g) } : null; });
 registerCreator('people-group', async (name) => { const g = await savePeopleGroup(null, { name: String(name).trim().slice(0, 60) }); return g ? { value: g.id, label: g.name } : null; });
 import { openNewProject, openNewTemplate, openSaveAsTemplate } from './views/templates.js';
+import { foldAction } from './views/projects.js';
 import { openFocusPicker, unfocus, focusOn } from './editors/focus.js';
 import { handleKey, H } from './shortcuts.js';
 import { registerCreator } from './select-search.js';
@@ -188,6 +189,7 @@ const CLICKS = [
     const status = { complete: 'completed', drop: 'dropped', hold: 'on_hold', activate: 'active' }[fix];
     if (status && (status === 'active' || status === 'on_hold' || confirm(`Mark “${p.name}” ${status}?`))) updateProject(p, { status });
   }],
+  ['[data-fold], [data-fold-all]', (el, e) => { e.stopPropagation(); foldAction(el); }], // a project folder's chevron, and Fold all
   ['[data-toggle-group]', (el, e) => { e.stopPropagation(); toggleCollapsed(el.dataset.toggleGroup); render(); }],
   ['[data-hash-file]', (el, e) => { e.stopPropagation(); if (el.disabled) return; el.disabled = true; const t = byId(db.tasks, el.dataset.hashFile); if (t) fileByHash(t); }], // the #name offer on an Inbox row
   ['[data-add-sub]', (el, e) => { e.stopPropagation(); const parent = byId(db.tasks, el.dataset.addSub); if (parent) openBreakdown(parent); }],
@@ -251,6 +253,7 @@ const CLICKS = [
   ['[data-token-row]', (el) => tokenRow(el.dataset.tokenRow)],
   ['[data-done-task]', (el) => inspectOrEdit(el.dataset.doneTask)],
   ['[data-task]', (el) => inspectOrEdit(el.dataset.task)],
+  ['[data-fold-block] > .folder-title', (el, e) => { if (!e.target.closest('a, button')) foldAction(el); }], // the bare part of a folder's heading folds it too
 ];
 
 view.addEventListener('click', (e) => {
@@ -343,6 +346,9 @@ $('#more-tab').onclick = () => {
   sheet.showModal();
 };
 window.addEventListener('hashchange', render);
+// ⏎ on a focused fold chevron (or Fold all) presses it, as Space does: the shortcuts below would take the key first
+// ("open the selected item") and the button would never hear it.
+view.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.closest && e.target.closest('[data-fold], [data-fold-all]')) e.stopPropagation(); });
 // The Inbox box and a project's own box read their line with captureLine (js/capture-line.js), as the sweep's does.
 
 document.addEventListener('keydown', (e) => {
