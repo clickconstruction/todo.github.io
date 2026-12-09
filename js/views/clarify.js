@@ -298,7 +298,9 @@ function draftLine(queue) {
   const n = queue.filter(pendingSuggestion).length;
   const words = n ? `${n} of ${queue.length} ${n === 1 ? 'has' : 'have'} a suggestion from Claude` : 'No suggestions from Claude yet';
   const btn = n < queue.length ? `<button type="button" class="link-btn" data-clarify="draft-prompt" title="Copy a prompt that asks Claude to draft a suggestion on each item without one">${n ? 'Copy a prompt to draft the rest' : 'Copy a prompt to draft them'}</button>` : '';
-  return `<div class="cl-draft"><span aria-hidden="true">✦</span><span>${words}${btn ? ' ·' : ''}</span>${btn}</div>`;
+  // The same prompt for a computer whose Claude isn't connected yet: it carries a pairing code (js/pairing.js).
+  const pair = btn ? '<span aria-hidden="true">·</span><button type="button" class="link-btn" data-clarify="draft-prompt-pair" title="The same prompt with a pairing code added, so a computer whose Claude Code has no Todo Tooling tools connects itself first. The code works once and dies in ten minutes.">or one for a computer that isn’t connected yet</button>' : '';
+  return `<div class="cl-draft"><span aria-hidden="true">✦</span><span>${words}${btn ? ' ·' : ''}</span>${btn}${pair}</div>`;
 }
 const KIND = { next_action: 'next', done: 'now' }; // the suggestion's decision names → the choice they count as
 // Submit: the suggestion goes through the same code as the choice it names. applied_at is written in the same update
@@ -535,6 +537,7 @@ export async function clarifyAction(action) {
       break;
     }
     case 'draft-prompt': copyDraftPrompt(); return;
+    case 'draft-prompt-pair': { const P = await import('../pairing.js'); P.copyWithPairing(DRAFT_PROMPT); return; }
     case 'project': s.mode = 'project'; break;
     case 'reference': s.mode = 'reference'; break;
     case 'now': s.mode = 'now'; s.timerStart = Date.now(); stopTimer(); break;

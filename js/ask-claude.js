@@ -2,7 +2,8 @@
 // and what you want, to paste into any chat that has the Todo Tooling tools (or none: the card is in the
 // text). Offered on the card's editor and panel ("Ask Claude…"), on the Clarify screen, and with C on a
 // selected item. The sheet lists the usual asks; "Just the card" leaves the ask to you. It sits on #sheet2,
-// so it can open over an editor.
+// so it can open over an editor. Its box "For a computer that isn't connected yet" copies the same prompt
+// with a pairing code added (js/pairing.js).
 import { db, $, esc, byId, isOpen, toast, tagsFor, tagLabel } from './state.js';
 import { fmtDate } from './dates.js';
 import { describe } from './repeat.js';
@@ -85,9 +86,15 @@ export function openAskClaude(t) {
   dlg.innerHTML = `<form method="dialog" class="ask-claude"><h2>Ask Claude about “${esc(t.title)}”</h2>
     <p class="hint">Copies a prompt that says where you are, what the card holds and what you want. Paste it into any chat with your Todo Tooling tools.</p>
     <div class="ask-list">${ASKS.map(([k, l, sub]) => `<button type="button" class="ask-choice" data-ask="${k}"><b>${esc(l)}</b><span>${esc(sub)}</span></button>`).join('')}</div>
+    <label class="ask-pair" title="The copied prompt gains a part that connects that computer first: a pairing code its Claude Code trades for a token of its own"><input type="checkbox" data-ask-pair><span><b>For a computer that isn’t connected yet</b><span>Adds a pairing code. It works once and dies in ten minutes.</span></span></label>
     <div class="actions"><div class="right"><button type="button" class="btn" data-cancel>Cancel</button></div></div></form>`;
   $('[data-cancel]', dlg).onclick = () => dlg.close();
-  dlg.querySelectorAll('[data-ask]').forEach((b) => { b.onclick = async () => { const copied = await copyAsk(byId(db.tasks, t.id) || t, b.dataset.ask); if (copied) dlg.close(); }; });
+  dlg.querySelectorAll('[data-ask]').forEach((b) => { b.onclick = async () => {
+    const card = byId(db.tasks, t.id) || t;
+    // With the box ticked the pairing sheet takes this one's place (js/pairing.js): it makes the code and shows what was copied.
+    if ($('[data-ask-pair]', dlg).checked) { const P = await import('./pairing.js'); P.copyWithPairing(askPrompt(card, b.dataset.ask)); return; }
+    const copied = await copyAsk(card, b.dataset.ask); if (copied) dlg.close();
+  }; });
   dlg.showModal();
   $('[data-ask]', dlg).focus();
 }

@@ -21,6 +21,7 @@ import { weeklyTools } from './weekly.js';
 import { horizonsTools } from './horizons.js';
 import { planTools } from './plan.js';
 import { handleCapture, followTag, nameFor } from './capture.js';
+import { handlePair } from './pair.js';
 import { checklistTools } from './checklists.js';
 import { dailyTools } from './daily.js';
 import { sixTools } from './six.js';
@@ -102,6 +103,10 @@ export default {
     if (url.pathname === '/capture') {
       if (!(env.SUPABASE_SECRET_KEY || '').trim()) return json({ error: 'Server not configured' }, 503);
       return handleCapture(request, env, ctx, { rest: (path, opts) => rest(env, path, opts), sha256Hex, json: (b, s) => json(b, s), cors: CORS, makeApi: (uid) => new Api(env, uid) });
+    }
+    if (url.pathname === '/pair') { // a pairing code for an agent token, once (src/pair.js); the code is the credential
+      if (!(env.SUPABASE_SECRET_KEY || '').trim()) return json({ error: 'Server not configured' }, 503);
+      return handlePair(request, env, { rest: (path, opts) => rest(env, path, opts), sha256Hex, json, text });
     }
     if (url.pathname === '/geo') {
       if (!(env.SUPABASE_SECRET_KEY || '').trim()) return json({ error: 'Server not configured' }, 503);

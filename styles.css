@@ -1545,6 +1545,9 @@ body.fr-mode .view { margin-left: auto !important; margin-right: auto !important
 .fr-btns-quiet { opacity: .55; }
 .fr-btns-quiet:hover, .fr-btns-quiet:focus-within { opacity: 1; }
 .fr-copy { white-space: nowrap; }
+.fr-copy-group { order: 3; margin-left: auto; display: inline-flex; gap: 1px; }
+.fr-copy-group .fr-copy { order: 0; margin-left: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.fr-copy-more { border-top-left-radius: 0; border-bottom-left-radius: 0; padding-left: 8px; padding-right: 8px; }
 .fr-prompt textarea { width: 100%; font-size: 14px; }
 /* Full Review: its own capture button (the app's is hidden there) */
 body.fr-mode .fab.fr-fab { display: block !important; position: fixed; right: 24px; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 12; }
@@ -1753,6 +1756,44 @@ body.fr-mode .fab.fr-fab { display: block !important; position: fixed; right: 24
 .ask-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0 14px; }
 .ask-claude textarea { width: 100%; font: 13px/1.4 ui-monospace, monospace; }
 @media (max-width: 520px) { .ask-list { grid-template-columns: 1fr; } }
+.set-token-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+dialog .ask-pair { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: start; margin: 0 0 14px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; cursor: pointer; }
+.ask-pair:has(input:checked) { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
+.ask-pair input { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--accent); flex: none; }
+.ask-pair > span { display: grid; gap: 2px; }
+.ask-pair b { font-size: 14px; }
+.ask-pair span span { font-size: 12px; color: var(--muted); }
+/* Pairing: a prompt for a computer that isn't connected yet (js/pairing.js) */
+.pair-sheet .hint { margin: 0; }
+.pair-sheet textarea { width: 100%; font: 12px/1.45 ui-monospace, monospace; }
+.pair-clip { display: grid; gap: 6px; margin: 0 0 4px; }
+.pair-clip-head { font-size: 13px; }
+.pair-part { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.pair-part.added { border-color: var(--accent); }
+.pair-tag { display: block; padding: 5px 12px; font-size: 11px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); background: var(--surface-2); user-select: none; }
+.pair-part.added .pair-tag { color: var(--accent); background: var(--accent-soft); }
+.pair-part pre { margin: 0; padding: 8px 12px; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pair-own { max-height: 4.4em; overflow: hidden; color: var(--muted); -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+.pair-added { max-height: 10.4em; overflow: auto; }
+.pair-steps { list-style: none; counter-reset: pair; margin: 12px 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pair-steps li { counter-increment: pair; display: grid; gap: 3px; align-content: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.pair-steps li::before { content: counter(pair); width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; }
+.pair-steps b { font-size: 14px; }
+.pair-steps span { font-size: 12px; color: var(--muted); }
+.pair-status { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 10px; padding: 10px 12px; margin: 0 0 12px; border-radius: 12px; border: 1px solid var(--line); font-size: 14px; }
+.pair-status[data-pair-status="live"] { border-color: var(--accent); }
+.pair-status[data-pair-status="used"] { border-color: var(--ok); }
+.pair-status[data-pair-status="failed"] { border-color: var(--due); }
+.pair-status a { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.pair-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--muted); display: grid; place-items: center; color: #fff; font-size: 12px; font-weight: 700; }
+.pair-dot.live { background: var(--accent); animation: pair-pulse 1.6s ease-in-out infinite; }
+.pair-dot.ok { background: var(--ok); }
+.pair-dot.bad { background: var(--due); }
+.pair-bar { grid-column: 1 / -1; display: block; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.pair-bar i { display: block; height: 100%; background: var(--accent); transition: width 1s linear; }
+@keyframes pair-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .pair-dot.live { animation: none; } .pair-bar i { transition: none; } }
+@media (max-width: 560px) { .pair-steps { grid-template-columns: 1fr; } .pair-steps li { grid-template-columns: auto 1fr; column-gap: 10px; } .pair-steps li::before { grid-row: span 2; } }
 @media (max-width: 899px) {
   .ps { display: none; width: 100%; flex-basis: 100%; order: 9; margin: 6px 0 2px; height: 40px; }
   .ps.open, .ps.has-q { display: inline-flex; }

@@ -56,6 +56,13 @@ Make one token per computer, so you can revoke each on its own. The token stays 
 
 To pick up a Full Review on another computer, open the review in the app, copy the prompt it offers, and paste it into a new chat there.
 
+**Or connect a computer from a prompt.** Every place the app copies a prompt for Claude can copy it *for a computer that isn't connected yet*: the link beside **Copy a prompt** on Process Inbox, the **▾** beside **Prompt for Claude** in a Full Review, the box in the **Ask Claude** sheet, and **Connect a computer with a prompt** in Settings. The prompt is the same, with one part added that carries a **pairing code** and one shell command. Paste it into Claude Code on that computer. Claude runs the command, which trades the code for a token made for that computer alone and saves it with `claude mcp add`; then start a new session there and paste the prompt again, because Claude Code loads its tools when a session starts.
+
+- No token is ever in the prompt, the chat or the browser. The command puts the answer of `https://mcp.todotooling.com/pair` straight into Claude Code's settings and prints one line saying whether it worked.
+- A pairing code works **once** and dies **ten minutes** after it was copied. The app's sheet shows it live with its minutes left, then "used" with the computer's name, or "expired". Used or expired, a code is kept as spent, never deleted, and only its hash is stored.
+- The new token is listed in Settings like any other, marked **Paired from a prompt**, with **Revoke**.
+- It needs Claude Code and a POSIX shell (`bash` or `zsh`, with `curl`). The Claude desktop and web chat apps can't run a command, so a prompt can't connect them; the command says so instead of spending the code when there is no `claude` on the computer.
+
 **Draft my Inbox:** on Process Inbox, **Copy a prompt** copies an ask to paste into any chat with your Todo Tooling tools. Claude reads the Inbox, puts a suggestion on every item that has none (what it is, the project, tags or person, a line on why) and changes nothing; the items come first in Process Inbox with **Submit** on each. Say "submit" in the chat and Claude presses it for you; say "just do it" and it clarifies the item outright.
 
 **Keep Claude ahead** needs Claude to be running, because Claude only acts while its chat is working: the app cannot wake it. Tick the box, press **Copy prompt** (or **Prompt for Claude**) and paste it into Claude once. In Claude Code it then checks the review about every 30 seconds (with `/loop` or a scheduled wake-up) and drafts whatever is missing; a check with nothing to do is one small call. In a chat that cannot loop, it tops up each time you send a message. Untick the box and it stops. It leaves the card you are on alone, so a draft you dismissed does not come back.
@@ -93,6 +100,8 @@ const { run } = await import('/dev/smoke.js'); await run()
 ```
 
 The full run takes about six minutes. Pass `{ only: ['suiteName'] }` to run one suite.
+
+**Pairing** is `POST /pair` on the Worker (`mcp/src/pair.js`), outside `/mcp` and without a bearer token: the code is the credential. It answers a form post (`code=pair_…&name=…`) with the token as plain text, or the reason in words (unknown, already used, expired), and a JSON post with `{ token, name }` or `{ error }`. The database's `pairing_redeem` checks the code and writes the `api_tokens` row in one transaction; a rate-limit binding (`PAIR_LIMIT` in `wrangler.toml`) holds one address to ten tries a minute.
 
 **MCP tests**
 

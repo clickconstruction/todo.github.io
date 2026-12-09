@@ -19,3 +19,10 @@ VAPID_PUBLIC_KEY = "BFWjkoky_gLUckVvLVM9kosRLJ-WNE6aI4w4pRtya0FjZexa72ymNRyITiv3
 
 # Secrets (never committed): SUPABASE_SECRET_KEY, VAPID_PRIVATE_JWK
 #   npx wrangler@3 secret put SUPABASE_SECRET_KEY
+
+# POST /pair (src/pair.js): one address gets ten tries a minute at trading a pairing code.
+[[unsafe.bindings]]
+name = "PAIR_LIMIT"
+type = "ratelimit"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }

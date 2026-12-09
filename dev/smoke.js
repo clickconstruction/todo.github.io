@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, pageSearch, projectsSearch, lastAdded, projectNamesakes, askClaude, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, pageSearch, projectsSearch, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -3786,6 +3786,135 @@ async function clarifyTwoCol(check) {
   if (hadClip) Object.defineProperty(navigator, 'clipboard', hadClip); else delete navigator.clipboard;
   T().tasks.splice(T().tasks.findIndex((t) => t.id === 'tSim'), 1); T().task_tags.splice(T().task_tags.findIndex((x) => x.id === 'ttSim'), 1); await loadAll(); // leave the library as it was
   app.clarify = null; await go('#inbox');
+}
+
+// Pairing (js/pairing.js): each place a prompt is copied can copy it "for a computer that isn't connected yet":
+// the same prompt with a section added that carries a pairing code and one command. The plain copy is untouched.
+async function pairing(check) {
+  const { app } = await import('/js/state.js');
+  const P = await import('/js/pairing.js');
+  const { DRAFT_PROMPT } = await import('/js/inbox-suggestion.js');
+  const { loadAll } = await import('/js/data.js');
+  const until = async (fn, ms = 3000) => { for (let i = 0; i < ms / 50 && !fn(); i++) await wait(50); return fn(); };
+  const sha = async (x) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(x)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const codeIn = (x) => (x.match(/code=(pair_[A-Za-z0-9_-]{32}) /) || [])[1];
+  const commandIn = (x) => x.split('\n').find((l) => l.startsWith('if command -v claude')) || '';
+  const status = () => $('#sheet2 [data-pair-status]');
+  const closeSheet = async () => { if ($('#sheet2').open) $('#sheet2').close(); await wait(40); };
+  const live = () => $('#sheet2').open && !!clipped && status() && status().dataset.pairStatus === 'live'; // a closed sheet keeps its old words
+  const iso = (n = 0) => new Date(Date.now() + n * 60000).toISOString();
+  const t = T();
+  let clipped = ''; let refuse = false; const hadClip = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (x) => { if (refuse) throw new Error('NotAllowedError'); clipped = x; } } });
+
+  // ----- Process Inbox -----
+  await go('#clarify'); await wait(80);
+  check('Process Inbox offers both copies: the prompt, and one for a computer that isn’t connected yet', !!$('.cl-draft [data-clarify="draft-prompt"]') && has('.cl-draft [data-clarify="draft-prompt-pair"]', 'computer that isn’t connected yet') && /works once and dies in ten minutes/.test($('[data-clarify="draft-prompt-pair"]').title), text('.cl-draft'));
+  $('[data-clarify="draft-prompt"]').click(); await wait(80);
+  check('the plain copy is as it was: the prompt alone, no code made, no sheet', clipped === DRAFT_PROMPT && !t.pairing_codes.length && !$('#sheet2').open);
+  clipped = ''; $('[data-clarify="draft-prompt-pair"]').click();
+  await until(live);
+  const code = codeIn(clipped); const cmd = commandIn(clipped);
+  check('the other copy is the same prompt with a section added', clipped.startsWith(`${DRAFT_PROMPT}\n\n---\nConnecting this computer. Skip this part if you already have my Todo Tooling tools`), clipped.slice(DRAFT_PROMPT.length, DRAFT_PROMPT.length + 120));
+  check('…with one command that trades a pairing code at /pair and hands the answer to claude mcp add', !!code && cmd.includes(`curl -sS https://mcp.todotooling.com/pair -d code=${code} `) && cmd.includes('claude mcp add --transport http --scope user todotooling https://mcp.todotooling.com/mcp --header "Authorization: Bearer $t" >/dev/null 2>&1') && cmd.includes('command -v claude'), cmd.slice(0, 200));
+  check('…which is one plain-ASCII line that never prints the token', /^[\x20-\x7e]+$/.test(cmd) && !/echo[^;]*\$t"?;[^*]*tt_/.test(cmd) && (cmd.match(/\$t/g) || []).length === 3 && /\*\) echo "Not connected: \$t";;/.test(cmd), cmd.slice(-260));
+  check('…and no token anywhere in it: a code is not a token', !/tt_[A-Za-z0-9_-]{8,}/.test(clipped) && !/Bearer (?!\$t)/.test(clipped));
+  check('…and it tells Claude what to say next: a new session, paste again, and what a spent code means', /start a new Claude Code session and paste this whole prompt again/.test(clipped) && /the code works once, and only until \d{1,2}:\d{2}/.test(clipped) && /ten minutes after I copied it/.test(clipped) && /Don't print, read back or ask me for the token/.test(clipped) && /If you aren't Claude Code/.test(clipped));
+  const row = t.pairing_codes[0];
+  check('the database got only the code’s hash, with ten minutes on it', t.pairing_codes.length === 1 && row.code_hash === await sha(code) && !JSON.stringify(row).includes(code) && row.used_at === null && Math.abs(new Date(row.expires_at) - Date.now() - 600000) < 5000, JSON.stringify(row).slice(0, 150));
+  check('nothing in this browser keeps the code', !Object.keys(localStorage).some((k) => String(localStorage.getItem(k)).includes(code)));
+  check('a sheet says what was copied and what will happen, in three steps', $('#sheet2').open && has('#sheet2', 'copied, with a pairing code', 'paste it into claude code', 'claude runs one command', 'no token is in the prompt, the chat or this browser', 'new session, paste again') && $$('#sheet2 .pair-steps li').length === 3, text('#sheet2').slice(0, 160));
+  check('…shows the code live, with its minutes left, and that it works once', status().dataset.pairStatus === 'live' && /the code is live for (10:00|9:5\d), or until it’s used once/.test(text('#sheet2 [data-pair-status]')) && !!$('#sheet2 .pair-bar i'), text('#sheet2 [data-pair-status]'));
+  check('…and shows the clipboard in two parts: the prompt as always, and what was added', $('#sheet2 .pair-own').textContent === DRAFT_PROMPT && $('#sheet2 .pair-added').textContent.includes(cmd) && has('#sheet2 .pair-part.added .pair-tag', 'added') && `${$('#sheet2 .pair-own').textContent}\n\n${$('#sheet2 .pair-added').textContent}` === clipped);
+  clipped = ''; $('#sheet2 [data-pair-copy]').click(); await wait(60);
+  check('Copy again copies the same text, the same code', codeIn(clipped) === code && t.pairing_codes.length === 1 && has('#toast', 'the same code'));
+  // The other computer trades it: the sheet says so, with the computer's name and the way to Settings.
+  t.api_tokens.push({ id: 'tokP', user_id: 'u1', name: 'Claude Code on test-mac', token_hint: 'ab12', scope: 'full', last_used_at: null, created_at: iso() });
+  Object.assign(row, { used_at: iso(), token_id: 'tokP', computer: 'Claude Code on test-mac' });
+  await P.pollPairing(); await wait(40);
+  check('once the code is used the sheet says so: the computer’s name, and where to revoke it', status().dataset.pairStatus === 'used' && has('#sheet2 [data-pair-status]', 'used at', 'claude code on test-mac is connected', 'token of its own', 'revoke it in settings') && $('#sheet2 [data-pair-settings]').getAttribute('href') === '#settings', text('#sheet2 [data-pair-status]'));
+  $('#sheet2 [data-pair-settings]').click();
+  await until(() => has(undefined, 'agent access') && !!$('[data-token-row="tokP"]'));
+  check('Settings lists the new token like any other, marked as paired, with Revoke', !$('#sheet2').open && has('[data-token-row="tokP"]', 'claude code on test-mac', '…ab12', 'paired from a prompt') && !!$('[data-token-row="tokP"] [data-revoke="tokP"]') && !$('[data-copy-token="tokP"]'), text('[data-token-row="tokP"]'));
+  $('[data-token-row="tokP"] .row-title').click(); await wait(80);
+  check('a click on its row says why there is nothing to copy', has('#toast', 'was paired from a prompt', 'only on that computer') && !$('#sheet').open, text('#toast'));
+
+  // ----- Settings: connect a computer with nothing but the prompt -----
+  check('Settings offers the prompt beside Create token, and says what it does', has('[data-act="pair-prompt"]', 'connect a computer with a prompt') && has(undefined, 'works once and dies in ten minutes', 'trades it for a token of its own'));
+  clipped = ''; $('[data-act="pair-prompt"]').click();
+  await until(live);
+  const code2 = codeIn(clipped);
+  check('…which copies a short ask with the same section and a new code', clipped.startsWith(`${P.CONNECT_PROMPT}\n\n---\n`) && !!code2 && code2 !== code && t.pairing_codes.length === 2);
+  // Used after the sheet was closed: a toast says so wherever you are, and Settings shows the token without a reload.
+  await closeSheet();
+  t.api_tokens.push({ id: 'tokQ', user_id: 'u1', name: 'Claude Code on shop-pc', token_hint: 'cd34', scope: 'full', last_used_at: null, created_at: iso() });
+  Object.assign(t.pairing_codes[1], { used_at: iso(), token_id: 'tokQ', computer: 'Claude Code on shop-pc' });
+  await P.pollPairing();
+  check('used with the sheet closed: a toast names the computer', has('#toast', 'claude code on shop-pc is connected to todo tooling', 'settings'), text('#toast'));
+  await until(() => !!$('[data-token-row="tokQ"]'));
+  check('…and Settings shows its token without a reload', has('[data-token-row="tokQ"]', 'claude code on shop-pc', 'paired from a prompt'));
+  $('[data-revoke="tokQ"]').click();
+  await until(() => !$('[data-token-row="tokQ"]'));
+  check('revoking it removes the token and leaves the spent code', !t.api_tokens.some((x) => x.id === 'tokQ') && t.pairing_codes.length === 2 && !!t.pairing_codes[1].used_at);
+
+  // ----- a code that runs out, one that could not be saved, and no clipboard -----
+  const late = await P.copyWithPairing('A prompt nobody pasted');
+  late.expires = new Date(Date.now() - 60000);
+  await P.pollPairing(); await wait(40);
+  check('unused after ten minutes: the sheet says it expired and nothing was connected', status().dataset.pairStatus === 'expired' && has('#sheet2 [data-pair-status]', 'expired, unused', 'nothing was connected'), text('#sheet2 [data-pair-status]'));
+  await closeSheet();
+  const kept = t.pairing_codes; delete t.pairing_codes; // as offline, or before the migration: the save fails
+  const lost = await P.copyWithPairing('A prompt copied offline');
+  check('a code that could not be saved: the sheet says the copied text cannot connect anything', lost.phase === 'failed' && status().dataset.pairStatus === 'failed' && has('#sheet2 [data-pair-status]', 'the code wasn’t saved', 'can’t connect anything'), text('#sheet2 [data-pair-status]'));
+  t.pairing_codes = kept; await closeSheet();
+  refuse = true;
+  const byHand = await P.copyWithPairing('A prompt with no clipboard'); await wait(60);
+  check('no clipboard: the whole text is shown, selected, to copy by hand', byHand.copied === false && has('#sheet2', 'copy this: it carries a pairing code', 'couldn’t reach the clipboard') && $('#sheet2 textarea').value === byHand.full && document.activeElement === $('#sheet2 textarea'), text('#sheet2').slice(0, 120));
+  refuse = false; await closeSheet();
+
+  // ----- Ask Claude -----
+  t.tasks.push({ ...t.tasks[0], id: 'tPair', title: 'Price the retaining wall', in_inbox: true, project_id: null, parent_id: null, notes: '', completed_at: null, dropped_at: null, created_at: iso(), updated_at: iso() });
+  await loadAll();
+  const A = await import('/js/ask-claude.js');
+  await go('#inbox');
+  A.openAskClaude(t.tasks.find((x) => x.id === 'tPair')); await wait(60);
+  check('the Ask Claude sheet has a box for a computer that isn’t connected yet, unticked', $('#sheet2 [data-ask-pair]') && !$('#sheet2 [data-ask-pair]').checked && has('#sheet2 .ask-pair', 'for a computer that isn’t connected yet', 'adds a pairing code', 'works once and dies in ten minutes'));
+  const before = t.pairing_codes.length;
+  clipped = ''; $('#sheet2 [data-ask="steps"]').click(); await wait(80);
+  check('unticked, a choice copies the card’s prompt as before', clipped === A.askPrompt(t.tasks.find((x) => x.id === 'tPair'), 'steps') && t.pairing_codes.length === before && !$('#sheet2').open);
+  A.openAskClaude(t.tasks.find((x) => x.id === 'tPair')); await wait(60);
+  $('#sheet2 [data-ask-pair]').click(); clipped = ''; $('#sheet2 [data-ask="steps"]').click();
+  await until(live);
+  check('ticked, the same prompt is copied with the section and a code, and the pairing sheet takes its place', clipped.startsWith(`${A.askPrompt(t.tasks.find((x) => x.id === 'tPair'), 'steps')}\n\n---\n`) && !!codeIn(clipped) && t.pairing_codes.length === before + 1 && has('#sheet2', 'copied, with a pairing code') && $('#sheet2 .pair-own').textContent.startsWith('Help me with this card in Todo Tooling: “Price the retaining wall”'));
+  await closeSheet();
+
+  // ----- Full Review -----
+  app.fr = null;
+  t.review_items.push({ id: 'iPair', session_id: 'sPair', user_id: 'u1', sort: 1, kind: 'task', task_id: 'tPair', grp: null, priority: false, status: 'pending', decision: null, decided_by: null, note: '', changed: {}, before: [], reviewed_at: null, suggestion: null, created_at: iso(), updated_at: iso() });
+  t.review_sessions.push({ id: 'sPair', user_id: 'u1', title: 'Full Review', scope: {}, current_item: 'iPair', status: 'active', agent_seen_at: null, agent_status: '', finished_at: null, created_at: iso(), updated_at: iso() });
+  await loadAll(); await go('#full/sPair');
+  await until(() => !!$('[data-fr="invite-more"]'));
+  const FR = await import('/js/views/fullreview.js');
+  const resume = FR.resumePrompt(t.review_sessions.find((x) => x.id === 'sPair'));
+  check('the Full Review’s header keeps Prompt for Claude, with a ▾ beside it on the same line', has('.fr-head [data-fr="invite"]', 'prompt for claude') && /pairing code/.test($('.fr-head [data-fr="invite-more"]').title) && Math.abs($('[data-fr="invite"]').getBoundingClientRect().top - $('[data-fr="invite-more"]').getBoundingClientRect().top) < 2, text('.fr-head'));
+  clipped = ''; $('[data-fr="invite"]').click(); await wait(80);
+  check('the plain one copies the review’s prompt as before', clipped === resume && !$('#sheet2').open);
+  const n3 = t.pairing_codes.length;
+  clipped = ''; $('[data-fr="invite-more"]').click();
+  await until(() => $('#sheet2').open && !!$('#sheet2 [data-copy-way="pair"]'));
+  check('the ▾ offers both ways in words: the prompt, or one for a computer that isn’t connected yet', has('#sheet2', 'prompt for claude', 'copy the prompt', 'already has your todo tooling tools', 'copy it for a computer that isn’t connected yet', 'works once and dies in ten minutes') && !clipped && t.pairing_codes.length === n3);
+  $('#sheet2 [data-copy-way="plain"]').click(); await wait(80);
+  check('…the first is the plain copy', clipped === resume && !$('#sheet2').open && t.pairing_codes.length === n3);
+  clipped = ''; $('[data-fr="invite-more"]').click();
+  await until(() => $('#sheet2').open && !!$('#sheet2 [data-copy-way="pair"]'));
+  $('#sheet2 [data-copy-way="pair"]').click();
+  await until(live);
+  check('the other copies the review’s prompt with the section and a code of its own', clipped.startsWith(`${resume}\n\n---\n`) && !!codeIn(clipped) && t.pairing_codes.length === n3 + 1 && new Set(t.pairing_codes.map((c) => c.code_hash)).size === t.pairing_codes.length);
+  await closeSheet();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  P.__resetPairing(); // nothing left to watch
+  if (hadClip) Object.defineProperty(navigator, 'clipboard', hadClip); else delete navigator.clipboard;
+  app.fr = null; await go('#inbox');
 }
 
 // Ask Claude about a card (js/ask-claude.js): a prompt on the clipboard with where you are, the card and the ask.

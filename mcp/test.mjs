@@ -154,6 +154,15 @@ globalThis.fetch = async (url, init = {}) => {
     r.focus = (r.focus || []).filter((tid) => !(r.carried || []).includes(tid)); r.carried = [];
     return new Response(JSON.stringify(r), { status: 200 });
   }
+  if (String(url).includes('/rest/v1/rpc/pairing_redeem')) { // mirror of migration 20261117000001 (the SQL is tested in supabase/tests/pairing_codes.sql)
+    const b = JSON.parse(init.body); (globalThis.pairCalls = globalThis.pairCalls || []).push(b);
+    const c = (db.pairing_codes || []).find((x) => x.code_hash === b.p_code_hash);
+    const why = !c ? 'unknown' : c.used_at ? 'used' : c.expires_at <= new Date().toISOString() ? 'expired' : null;
+    if (why) return new Response(JSON.stringify({ ok: false, why }), { status: 200 });
+    const row = { id: id(), user_id: c.user_id, name: b.p_name, token_hash: b.p_token_hash, token_hint: b.p_token_hint, scope: 'full', last_used_at: null, created_at: new Date().toISOString() };
+    db.api_tokens.push(row); Object.assign(c, { used_at: new Date().toISOString(), token_id: row.id, computer: b.p_name });
+    return new Response(JSON.stringify({ ok: true, token_id: row.id, name: b.p_name }), { status: 200 });
+  }
   if (String(url).includes('/rest/v1/rpc/')) { rpcCalls.push({ fn: String(url).split('/rpc/')[1], body: JSON.parse(init.body) }); return new Response('{}', { status: 200 }); }
   const u = new URL(url); const table = u.pathname.split('/').pop();
   const filters = [...u.searchParams].filter(([k]) => !['select','order','limit','offset','or'].includes(k));
@@ -2208,5 +2217,78 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   const cpU = await tool('update_task', { id: cpT.id, project: 'Namesake films' });
   assert(cpU.project_id === 'cpMov2', 'with a live project of that name, the name means the live one');
   db.projects = db.projects.filter((p) => !['cpMov', 'cpMov2'].includes(p.id)); db.tasks = db.tasks.filter((t) => t.id !== cpT.id);
+}
+// ---------- pairing: POST /pair trades a code from a copied prompt for this computer's own token, once ----------
+{
+  const hashOf = (s) => createHash('sha256').update(s).digest('hex');
+  const UID2 = '22222222-2222-2222-2222-222222222222';
+  const mins = (n) => new Date(Date.now() + n * 60000).toISOString();
+  const code = (ch) => 'pair_' + ch.repeat(32);
+  db.pairing_codes = [
+    { id: 'pc1', user_id: UID, code_hash: hashOf(code('A')), expires_at: mins(10), used_at: null },
+    { id: 'pc2', user_id: UID, code_hash: hashOf(code('B')), expires_at: mins(-1), used_at: null },
+    { id: 'pc3', user_id: UID2, code_hash: hashOf(code('C')), expires_at: mins(10), used_at: null },
+    { id: 'pc4', user_id: UID, code_hash: hashOf(code('D')), expires_at: mins(10), used_at: null },
+    { id: 'pc5', user_id: UID, code_hash: hashOf(code('E')), expires_at: mins(10), used_at: null },
+  ];
+  const before = db.api_tokens.length;
+  let n = 0; const orig = globalThis.fetch; globalThis.fetch = (...x) => { n++; return orig(...x); };
+  const pair = async (body, { type = 'application/x-www-form-urlencoded', method = 'POST', e = env, headers = {} } = {}) => {
+    n = 0;
+    const r = await worker.fetch(new Request('https://mcp.todotooling.com/pair', { method, headers: { ...(type ? { 'Content-Type': type } : {}), ...headers }, body: method === 'POST' ? body : undefined }), e, ctx);
+    const raw = await r.text();
+    return { status: r.status, raw, requests: n, cache: r.headers.get('Cache-Control'), kind: r.headers.get('Content-Type') };
+  };
+  // What the copied command sends: curl -d code=… --data-urlencode "name=…", and it reads the body as the token.
+  const ok = await pair(`code=${code('A')}&name=${encodeURIComponent('Claude Code on test-mac\n')}`);
+  const tok = ok.raw.trim();
+  const row = db.api_tokens.find((x) => x.token_hash === hashOf(tok));
+  assert(ok.status === 200 && /^tt_[A-Za-z0-9_-]{43}$/.test(tok) && ok.raw === `${tok}\n` && ok.kind.startsWith('text/plain') && ok.cache === 'no-store', '/pair: a live code answers with a new token and nothing else, as plain text, never cached');
+  assert(row && row.user_id === UID && row.scope === 'full' && row.name === 'Claude Code on test-mac' && row.token_hint === tok.slice(-4) && !JSON.stringify(db.api_tokens).includes(tok) && !JSON.stringify(globalThis.pairCalls).includes(tok),
+    '/pair: the token row is the owner’s, named for the computer, and only the hash was sent to the database');
+  assert(ok.requests === 1, `/pair: one request to the database (${ok.requests})`);
+  assert(db.pairing_codes[0].used_at && db.pairing_codes[0].token_id === row.id, '/pair: the code is marked used, with the token it made');
+  const viaNew = await call('tools/call', { name: 'list_inbox', arguments: {} }, tok);
+  assert(viaNew.status === 200 && !viaNew.body.result.isError, '/pair: the new token opens the MCP');
+  const again = await pair(`code=${code('A')}&name=Second`);
+  assert(again.status === 410 && /already used/.test(again.raw) && /fresh prompt/.test(again.raw) && !/tt_/.test(again.raw) && db.api_tokens.length === before + 1, '/pair: a used code is refused in words, and makes no second token');
+  const late = await pair(`code=${code('B')}`);
+  assert(late.status === 410 && /expired/.test(late.raw) && /ten minutes/.test(late.raw) && !db.pairing_codes[1].used_at && db.api_tokens.length === before + 1, '/pair: an expired code is refused in words and stays unspent');
+  const unknown = await pair(`code=${code('Z')}`);
+  assert(unknown.status === 404 && /does not know this pairing code/.test(unknown.raw) && unknown.requests === 1, '/pair: an unknown code is refused in words');
+  for (const [what, body] of [['no code', 'name=x'], ['a short code', 'code=pair_abc'], ['an agent token', `code=${TOKEN}`], ['a code with an injected filter', `code=${code('A')}%26select=*`], ['an empty body', '']]) {
+    const r = await pair(body);
+    assert(r.status === 400 && /not a pairing code/.test(r.raw) && r.requests === 0, `/pair: ${what} is refused without asking the database`);
+  }
+  const big = await pair(`code=${'x'.repeat(3000)}`);
+  assert(big.status === 413 && big.requests === 0, '/pair: an oversized body is refused unread');
+  const get = await pair(null, { method: 'GET', type: '' });
+  assert(get.status === 405 && /POST only/.test(get.raw) && get.requests === 0, '/pair: GET is refused (a code never rides in an address)');
+  // Another user's code: whoever sends it, the token is for the code's owner and opens only their account.
+  const other = await pair(JSON.stringify({ code: code('C') }), { type: 'application/json', headers: { Authorization: `Bearer ${TOKEN}` } });
+  const oj = JSON.parse(other.raw); const orow = db.api_tokens.find((x) => x.token_hash === hashOf(oj.token));
+  db.tasks.push({ id: 'pairOther', user_id: UID2, title: 'Only the second account sees this', in_inbox: true, completed_at: null, dropped_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), notes: '' });
+  const theirs = await call('tools/call', { name: 'list_inbox', arguments: {} }, oj.token);
+  const mine = await tool('list_inbox', {});
+  assert(other.status === 200 && orow.user_id === UID2 && /^Paired [A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(oj.name) && orow.name === oj.name, '/pair: JSON in, JSON out; with no name the token is named for the day');
+  assert(theirs.body.result.content[0].text.includes('Only the second account sees this') && !JSON.stringify(mine).includes('Only the second account sees this'), '/pair: another user’s code makes a token for that user only, whoever sends it');
+  const jsonLate = await pair(JSON.stringify({ code: code('B') }), { type: 'application/json' });
+  assert(jsonLate.status === 410 && /expired/.test(JSON.parse(jsonLate.raw).error), '/pair: a JSON caller gets the reason as { error }');
+  // The rate limit: past ten tries a minute an address is turned away before anything is read.
+  let asked = null; const limited = { ...env, PAIR_LIMIT: { limit: async (k) => { asked = k; return { success: false }; } } };
+  const slow = await pair(`code=${code('D')}`, { e: limited, headers: { 'CF-Connecting-IP': '203.0.113.7' } });
+  assert(slow.status === 429 && /Wait a minute/.test(slow.raw) && slow.requests === 0 && asked.key === '203.0.113.7' && !db.pairing_codes[3].used_at, '/pair: over the limit, the address waits and the code is untouched');
+  const allowed = await pair(`code=${code('D')}`, { e: { ...env, PAIR_LIMIT: { limit: async () => ({ success: true }) } } });
+  assert(allowed.status === 200 && allowed.requests === 1, '/pair: under the limit it goes through');
+  // Two at once for one code: the database's row lock lets one through (the mirror answers in turn).
+  const [r1, r2] = await Promise.all([pair(`code=${code('E')}`), pair(`code=${code('E')}`)]);
+  assert([r1.status, r2.status].sort().join() === '200,410', '/pair: two trades of one code at once make one token');
+  // A paired token is an ordinary one: revoked in Settings (the row removed), it stops working.
+  db.api_tokens = db.api_tokens.filter((x) => x.id !== row.id);
+  assert((await call('tools/list', undefined, tok)).status === 401, '/pair: revoking the token in Settings shuts it out');
+  const mcpWithCode = await call('tools/list', undefined, code('D'));
+  assert(mcpWithCode.status === 401, 'a pairing code is not a token: the MCP refuses it');
+  globalThis.fetch = orig;
+  db.api_tokens = db.api_tokens.filter((x) => x.id === 't1' || !x.name || !/^(Paired|Claude Code on|Second)/.test(x.name)); db.tasks = db.tasks.filter((t) => t.id !== 'pairOther'); delete db.pairing_codes;
 }
 console.log('ALL PASSED');

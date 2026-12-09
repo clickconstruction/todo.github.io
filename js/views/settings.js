@@ -5,6 +5,7 @@ import { localTz } from '../repeat.js';
 import { activePlaces } from '../places.js';
 import { liveCalendars, maskUrl, COLORS, checkLink, addCalendar, updateCalendar, archiveCalendar, fmtEventTime } from '../calendars.js';
 import { sb, app, esc, run, toast, openSheet, ask, $, sortedTags, tagLabel } from '../state.js';
+import { copyWithPairing, onPaired, CONNECT_PROMPT } from '../pairing.js';
 import { fmtDate } from '../dates.js';
 import { resultLines, stripIcon, when, timeOnly } from '../pushResult.js';
 import { captureSection, createCaptureKey, openCaptureGuide } from './capture.js';
@@ -23,6 +24,7 @@ const rememberToken = (id, token) => saveTokens({ ...savedTokens(), [id]: token 
 const forgetToken = (id) => { const m = savedTokens(); if (id in m) { delete m[id]; saveTokens(m); } };
 const forgetGone = (ids) => { const m = savedTokens(); const gone = Object.keys(m).filter((id) => !ids.includes(id)); if (gone.length) { gone.forEach((id) => delete m[id]); saveTokens(m); } };
 let apiTokens = null;
+let paired = new Set(); // ids of tokens a pairing code made (js/pairing.js): no browser ever held those
 let emailSenders = [];
 let devices = [];
 let deliveries = [];
@@ -30,6 +32,8 @@ let testState = null; // { phase: 'counting'|'waiting'|'done', until, id, text }
 let loading = false;
 
 export const resetSettings = () => { apiTokens = null; emailSenders = []; devices = []; deliveries = []; };
+// A computer just traded a pairing code made in this tab: its token is new in the list.
+onPaired(() => { resetSettings(); if ((location.hash.slice(1) || '').split('/')[0] === 'settings') app.render(); });
 
 async function loadSettings() {
   if (loading) return;
@@ -42,6 +46,8 @@ async function loadSettings() {
       run(sb.from('push_log').select('*').order('created_at', { ascending: false }).limit(25)),
     ]);
   } finally { loading = false; }
+  // Which tokens came from a pairing code. Read apart and without run(): the list must still show if this fails.
+  try { const res = await sb.from('pairing_codes').select('token_id').not('token_id', 'is', null); paired = new Set(((res && res.data) || []).map((r) => r.token_id)); } catch { paired = new Set(); }
   forgetGone((apiTokens || []).map((t) => t.id));
   app.render();
 }
@@ -51,10 +57,11 @@ export function viewSettings() {
   const kept = savedTokens();
   const rows = (apiTokens || []).filter((t) => !['capture', 'feed'].includes(t.scope)).map((t) => {
     const agent = !t.scope || t.scope === 'full'; // a location key is copied from Nearby → Alerts
-    const hint = !agent ? 'Location keys are set up from Nearby → Alerts' : kept[t.id] ? 'Copy the token again' : 'Copy the setup command (without the token: this browser doesn’t have it)';
+    const viaCode = agent && paired.has(t.id);
+    const hint = !agent ? 'Location keys are set up from Nearby → Alerts' : kept[t.id] ? 'Copy the token again' : viaCode ? 'Made by a pairing code on the computer that uses it: no browser has this token' : 'Copy the setup command (without the token: this browser doesn’t have it)';
     return `<li class="row" data-token-row="${t.id}" title="${hint}">
-      <div class="row-main"><div class="row-title">${esc(t.name)} <span class="chip">…${esc(t.token_hint)}</span>${t.scope === 'geo' ? ' <span class="chip">📍 Location alerts only</span>' : ''}</div>
-      <div class="row-meta"><span>Created ${esc(fmtDate(t.created_at))}</span><span>${t.last_used_at ? `Last used ${esc(fmtDate(t.last_used_at))}` : 'Never used'}</span>${agent && !kept[t.id] ? '<span>Not saved in this browser</span>' : ''}</div></div>
+      <div class="row-main"><div class="row-title">${esc(t.name)} <span class="chip">…${esc(t.token_hint)}</span>${t.scope === 'geo' ? ' <span class="chip">📍 Location alerts only</span>' : ''}${viaCode ? ' <span class="chip" data-paired>Paired from a prompt</span>' : ''}</div>
+      <div class="row-meta"><span>Created ${esc(fmtDate(t.created_at))}</span><span>${t.last_used_at ? `Last used ${esc(fmtDate(t.last_used_at))}` : 'Never used'}</span>${agent && !kept[t.id] ? `<span>${viaCode ? 'Only on that computer' : 'Not saved in this browser'}</span>` : ''}</div></div>
       ${agent && kept[t.id] ? `<button class="btn small" data-copy-token="${t.id}">Copy again</button>` : ''}<button class="btn small danger" data-revoke="${t.id}">Revoke</button></li>`;
   }).join('');
   return `<div class="view-head"><h1>Settings</h1></div>
@@ -66,7 +73,9 @@ export function viewSettings() {
     <button class="btn" data-act="customize-sidebar">Customize sidebar</button>
     <h2 class="section-title">Agent access (MCP)</h2>
     <p class="view-sub">Tokens let AI agents like Claude read and update your todos through <code>${MCP_URL}</code>. Agent tokens have full access to your account; location keys (from Nearby → Alerts) can only trigger alerts. Revoke any you no longer use. A token stays in the browser it was made in, so if a connection drops you can copy it again here; anywhere else, make a new one.</p>
-    <button class="btn primary" data-act="new-token">Create token</button>
+    <div class="set-token-acts"><button class="btn primary" data-act="new-token">Create token</button>
+    <button class="btn" data-act="pair-prompt" title="Copies a prompt with a pairing code: paste it into Claude Code on the computer you want to connect">Connect a computer with a prompt</button></div>
+    <p class="hint" style="margin:8px 0 0">No token to carry: the prompt holds a pairing code that works once and dies in ten minutes, and Claude Code on that computer trades it for a token of its own, listed here like any other. Process Inbox, a Full Review and Ask Claude can copy their prompts the same way.</p>
     ${apiTokens === null ? '<p class="empty">Loading…</p>' : rows ? `<ul class="list" style="margin-top:12px">${rows}</ul>` : '<p class="empty">No tokens yet.</p>'}
     ${notificationsSection()}
     <h2 class="section-title">Email capture</h2>
@@ -95,6 +104,9 @@ export function viewSettings() {
     <button class="btn" data-act="sign-out">Sign out</button>`;
 }
 
+// "Connect a computer with a prompt": nothing but the connection, with a pairing code (js/pairing.js).
+export const pairPrompt = () => { copyWithPairing(CONNECT_PROMPT); };
+
 export async function createToken() {
   const name = await ask('Name this token', { placeholder: 'Claude Code on MacBook', hint: 'Make one per computer, so you can revoke one without breaking the others.', ok: 'Create token' });
   if (!name) return;
@@ -117,6 +129,7 @@ export async function tokenRow(id) {
   if (!t) return;
   if (t.scope === 'geo') { toast('Location keys are set up from Nearby → Alerts.'); return; }
   if (savedTokens()[id]) { copyTokenAgain(id); return; }
+  if (paired.has(id)) { toast(`${t.name} was paired from a prompt: its token is only on that computer. To connect another, copy a new prompt.`, { label: 'Connect with a prompt', run: pairPrompt }); return; }
   const cmd = setupCommand('<token>');
   const why = `…${t.token_hint} isn’t saved in this browser. Put the token in place of <token>, or make a new one.`;
   try { await navigator.clipboard.writeText(cmd); } catch {

@@ -616,7 +616,7 @@ export function viewFullReview(id) {
   const head = `<div class="fr-head"><div><b>${esc(s.title)}</b> <span class="hint">· ${n(pos)} of ${n(live.length)} · ${n(done)} reviewed${skipped ? ` · ${n(skipped)} skipped` : ''}</span></div>
       <span class="fr-pres ${seen === 'away' ? '' : 'on'} ${seen}">${presenceHtml(s)}</span>
       ${aheadBox}
-      <button class="btn small fr-copy${seen === 'away' ? ' primary' : ''}" data-fr="invite" title="Copy the prompt that starts or resumes this review with Claude">⧉ Prompt for Claude</button>
+      <span class="fr-copy-group"><button class="btn small fr-copy${seen === 'away' ? ' primary' : ''}" data-fr="invite" title="Copy the prompt that starts or resumes this review with Claude">⧉ Prompt for Claude</button><button class="btn small fr-copy-more${seen === 'away' ? ' primary' : ''}" data-fr="invite-more" aria-label="Other ways to copy the prompt" title="Copy it for a computer that isn’t connected yet: the same prompt with a pairing code that works once and dies in ten minutes">▾</button></span>
       <a class="icon-btn fr-close" href="#${esc((s.scope && s.scope.import_id) ? `settle/${s.scope.import_id}` : s.scope && s.scope.project_id ? `project/${s.scope.project_id}` : 'inbox')}" aria-label="Close" title="Close (Esc)">✕</a></div>
     <div class="cl-progress"><i style="width:${live.length ? Math.round((done / live.length) * 100) : 0}%"></i></div>${app.libraryLoading ? '<p class="hint fr-loading" role="status">Loading the rest of your library…</p>' : ''}`;
   if (!cur) {
@@ -682,6 +682,8 @@ export async function fullReviewAction(el, e) {
   if (e && e.target && e.target.closest && e.target.closest('a[href]')) return; // a link inside a row opens the link, not the editor
   const s = f.session;
   if (a === 'guide-hide' || a === 'guide-show') { app.frGuideOff = a === 'guide-hide'; try { localStorage.setItem('tt.frGuide', a === 'guide-hide' ? 'off' : 'on'); } catch { /* private mode: this screen only */ } app.render(); return; }
+  // The ▾ beside it: the same prompt for a computer whose Claude isn't connected yet (js/pairing.js). The header has no room for a second button, so the two ways are a sheet.
+  if (a === 'invite-more') { const P = await import('../pairing.js'); P.openCopyChoice('Prompt for Claude', resumePrompt(s), () => { const b = document.querySelector('[data-fr="invite"]'); if (b) b.click(); }); return; }
   if (a === 'invite') {
     const text = resumePrompt(s);
     try { await navigator.clipboard.writeText(text); toast('Copied: paste it into Claude to start or resume'); return; } catch { /* no clipboard: show it to copy by hand */ }

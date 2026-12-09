@@ -49,7 +49,7 @@ import { matrixAction, matrixChange } from './views/matrix.js';
 import { keepSession, signedIn, markSignedOutOnPurpose, lastEmail, signInNotice } from './session.js';
 import { importBusy } from './views/import.js';
 import { newFeedLink } from './views/settings.js';
-import { createToken, copyTokenAgain, tokenRow, revokeToken, removeSender, addSender, resetSettings, pushTestNow, pushTestLater, removeDevice } from './views/settings.js';
+import { createToken, pairPrompt, copyTokenAgain, tokenRow, revokeToken, removeSender, addSender, resetSettings, pushTestNow, pushTestLater, removeDevice } from './views/settings.js';
 import { requestLocation, startWatching, onLocation } from './geo.js';
 import { enableAlerts } from './alerts.js';
 import { subscribePush, testAlert, copyGeoUrl, resetAlerts, turnOnAlerts, replaceGeoKey, openAutomationGuide, hideNudge, primeAlerts, isIOS, isStandalone } from './views/alerts.js';
@@ -126,6 +126,7 @@ const ACTIONS = {
     render();
   },
   'new-token': createToken,
+  'pair-prompt': pairPrompt,
   'new-capture-key': newCaptureKey,
   'capture-guide': captureGuide,
   'feed-link': newFeedLink,
