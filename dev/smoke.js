@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, pageSearch, projectsSearch, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -4163,6 +4163,132 @@ async function searchEverything(check) {
   const si = $('#search-input'); si.value = 'appleseed barn'; si.dispatchEvent(new Event('input', { bubbles: true })); await wait(120);
   check('every word must match', has('#search-results', 'appleseed gate code') && !has('#search-results', 'appleseed protocol', 'farm visit'));
   check('the empty state says what it covers', (() => { si.value = ''; si.dispatchEvent(new Event('input', { bubbles: true })); return has('#search-results', 'slipbox', 'reference', 'events', 'people'); })());
+}
+
+// Folding project folders: a chevron (and the bare part of the heading) hides a folder's projects, the
+// heading keeps the count and wears the overdue badge, the choice is kept on the device, Fold all / Open all
+// sit by the count line, the page search and a new project are never left inside a folded folder, and a
+// folder's own page folds the folders inside it the same way.
+async function projectFolds(check) {
+  const t = T();
+  const now = new Date().toISOString();
+  t.folders.push(
+    { id: 'fTrips', user_id: 'u1', name: 'Personal › Trips', sort: 5, archived_at: null, created_at: now },
+    { id: 'fGear', user_id: 'u1', name: 'Personal › Gear', sort: 6, archived_at: null, created_at: now },
+    { id: 'fShelf', user_id: 'u1', name: 'Empty shelf', sort: 7, archived_at: null, created_at: now },
+    { id: 'fLong', user_id: 'u1', name: 'Hobbies', sort: 8, archived_at: null, created_at: now },
+  );
+  t.projects.push({ ...t.projects[0], id: 'pBend', name: 'Big Bend weekend', folder_id: 'fTrips', status: 'active', flagged: false, sort: 9 }, { ...t.projects[0], id: 'pTent', name: 'Replace the tent', folder_id: 'fGear', status: 'active', flagged: false, sort: 10 });
+  for (let i = 0; i < 30; i++) t.projects.push({ ...t.projects[0], id: `pHob${i}`, name: `Hobby ${i + 1}`, folder_id: 'fLong', status: 'active', flagged: false, sort: 20 + i });
+  t.project_templates.push({ id: 'tplFold', user_id: 'u1', name: 'Fold kit', icon: '📋', folder_id: null, schedule: null, next_run_at: null, last_run_at: null, sort: 0, archived_at: null, created_at: now, updated_at: now, body: { name: 'Kit project', kind: 'parallel', blanks: [], actions: [{ title: 'First thing' }] } });
+  const { loadAll, insertProject } = await import('/js/data.js'); await loadAll();
+  const { app, db, isCollapsed, setCollapsed, foldKey } = await import('/js/state.js');
+  const until = async (fn, ms = 3000) => { for (let i = 0; i < ms / 50 && !fn(); i++) await wait(50); return fn(); };
+  const { render } = await import('/js/router.js');
+  const { createFromTemplate } = await import('/js/views/templates.js');
+  const KEYS = ['f1', 'f2', 'fTrips', 'fGear', 'fShelf', 'fLong', null].map(foldKey);
+  const openAll = () => KEYS.forEach((k) => setCollapsed(k, false));
+  const stored = () => JSON.parse(localStorage.getItem('todo.collapsed') || '[]');
+  const block = (id) => $(`#view [data-fold-block="${foldKey(id)}"]`);
+  const chev = (id) => $('.folder-fold', block(id));
+  const folded = (id) => block(id).classList.contains('folded');
+  const seen = (el) => !!el && el.getClientRects().length > 0;
+  const rowsIn = (id) => $$('a.group-row', block(id)).filter(seen).length;
+  const input = () => $('#view .view-head .ps-input');
+  const type = async (v) => { const i = input(); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); await wait(60); };
+  const all = () => $('#view [data-fold-all]');
+  openAll(); app.pageSearch = null; await go('#forecast'); await go('#projects');
+
+  check('every folder with projects has a chevron that says it is open, and its heading counts them', ['f1', 'f2', 'fTrips', 'fLong', null].every((id) => chev(id) && chev(id).tagName === 'BUTTON' && chev(id).getAttribute('aria-expanded') === 'true' && $(`#${chev(id).getAttribute('aria-controls')}`)) && has(`[data-fold-block="${foldKey('fLong')}"] .folder-title`, '30 projects') && has(`[data-fold-block="${foldKey(null)}"] .folder-title`, 'no folder', '1 project') && /projects in priorities/i.test(chev('f1').getAttribute('aria-label')), text(`[data-fold-block="${foldKey('fLong')}"] .folder-title`));
+  check('an empty folder has nothing to fold: no chevron, and its line stays', !$('#view [data-fold-block="folder:fShelf"]') && !$('.folder-fold', $('[data-edit-folder="fShelf"]').closest('.folder-block')) && has('#view', 'no projects'));
+  const hit = getComputedStyle(chev('f1'), '::after');
+  check('the chevron is a thumb-sized target', chev('f1').offsetHeight - parseFloat(hit.top) - parseFloat(hit.bottom) >= 44 && chev('f1').offsetWidth - parseFloat(hit.left) - parseFloat(hit.right) >= 40, `${hit.top} ${hit.right} ${hit.bottom} ${hit.left}`);
+
+  const late = $$('.count.due', block('f1')).reduce((n, el) => n + Number(el.textContent), 0);
+  chev('f1').focus(); chev('f1').click(); await wait(40);
+  check('the chevron folds its folder: the rows go, the heading stays with its count, name, + and ✎', folded('f1') && rowsIn('f1') === 0 && chev('f1').getAttribute('aria-expanded') === 'false' && has(`[data-fold-block="folder:f1"] .folder-title`, 'priorities', '2 projects') && seen($('.folder-link[href="#projects/f1"]')) && seen($('[data-add-project="f1"]')) && seen($('[data-edit-folder="f1"]')) && rowsIn('f2') === 2);
+  check('…the pressed chevron keeps the focus (no redraw), so Space and ⏎ go on working', document.activeElement === chev('f1'));
+  check('…folded, the heading wears the red badge its rows would show', late > 0 && seen($('.folder-due', block('f1'))) && Number($('.folder-due', block('f1')).textContent) === late && /overdue/.test($('.folder-due', block('f1')).getAttribute('aria-label')) && !seen($('.folder-due', block('f2'))), `${late} / ${$('.folder-due', block('f1')) && $('.folder-due', block('f1')).textContent}`);
+  check('…and it is kept on this device, under a key no action has', stored().includes('folder:f1') && isCollapsed('folder:f1'), stored().join());
+  const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }); chev('f1').dispatchEvent(enter);
+  check('⏎ on a focused chevron is left to the button (the shortcuts do not take it)', !enter.defaultPrevented);
+  chev('f1').blur();
+  render(); await wait(60);
+  check('a redraw (a reload reads the same list) finds it still folded', folded('f1') && rowsIn('f1') === 0 && chev('f1').getAttribute('aria-expanded') === 'false' && !folded('f2'));
+  chev('f1').click(); await wait(40);
+  check('the chevron opens it again, and nothing is left behind', !folded('f1') && rowsIn('f1') === 2 && chev('f1').getAttribute('aria-expanded') === 'true' && !stored().includes('folder:f1') && !seen($('.folder-due', block('f1'))));
+
+  $('.folder-n', block('f2')).click(); await wait(40);
+  check('the bare part of a heading folds it too', folded('f2') && rowsIn('f2') === 0 && location.hash === '#projects');
+  $('[data-add-project="f2"]').click(); await wait(80);
+  check('…but + is still + (the new-project sheet opens, the folder stays as it was)', $('#sheet').open && folded('f2'));
+  $('#sheet').close();
+  $('[data-fold-block="folder:f2"] > .folder-title').click(); await wait(40);
+  check('…and a press on the heading opens it again', !folded('f2') && rowsIn('f2') === 2);
+
+  // The heading stays where it was on the screen (the list is long enough to scroll).
+  const head = () => $('.folder-title', block('fLong'));
+  window.scrollTo(0, head().getBoundingClientRect().top + window.scrollY - 120); await wait(40);
+  const before = head().getBoundingClientRect().top;
+  chev('fLong').click(); await wait(40);
+  const after = head().getBoundingClientRect().top;
+  check('folding a long folder leaves its heading where it was on the screen', folded('fLong') && Math.abs(after - before) < 2, `${before} → ${after}`);
+  chev('fLong').click(); await wait(40);
+  check('…and opening it does too', !folded('fLong') && Math.abs(head().getBoundingClientRect().top - before) < 2, `${before} → ${head().getBoundingClientRect().top}`);
+  window.scrollTo(0, 0);
+
+  check('Fold all sits by the count line', !!all() && all().tagName === 'BUTTON' && /fold all/i.test(all().textContent) && !!all().closest('.view-sub'));
+  chev('fGear').click(); await wait(30); // one already folded: Fold all folds the rest
+  all().click(); await wait(40);
+  check('Fold all folds every folder, and turns into Open all', ['f1', 'f2', 'fTrips', 'fGear', 'fLong', null].every(folded) && $$('#view .folder-block a.group-row').filter(seen).length === 0 && /open all/i.test(all().textContent) && stored().length === 6, `${all().textContent} / ${stored().join()}`);
+  render(); await wait(60);
+  check('…and a redraw draws it as Open all', /open all/i.test(all().textContent) && folded('fLong'));
+  all().click(); await wait(40);
+  check('Open all opens them, and turns back into Fold all', ['f1', 'f2', 'fTrips', 'fGear', 'fLong', null].every((id) => !folded(id)) && rowsIn('fLong') === 30 && /fold all/i.test(all().textContent) && stored().length === 0, stored().join());
+
+  // The page search looks inside folded folders, and leaves the folds alone.
+  chev('f1').click(); chev('fTrips').click(); await wait(40);
+  await type('plumb');
+  check('the search finds a project in a folded folder and shows it', rowsIn('f1') === 1 && has(`[data-fold-block="folder:f1"]`, 'click plumbing') && has('.ps-line', 'this page · 1') && getComputedStyle(chev('f1')).visibility === 'hidden' && !seen(all()));
+  $('.folder-n', block('f1')).click(); await wait(40);
+  check('…folding waits while the search is showing matches', stored().join() === 'folder:f1,folder:fTrips' && rowsIn('f1') === 1, stored().join());
+  await type('trips');
+  check('…a folded folder’s name finds what is in it', rowsIn('fTrips') === 1 && has('#view', 'big bend weekend'));
+  await type('');
+  check('…and a clear box brings the folds back as they were', folded('f1') && folded('fTrips') && rowsIn('f1') === 0 && rowsIn('fTrips') === 0 && rowsIn('f2') === 2 && getComputedStyle(chev('f1')).visibility === 'visible' && stored().join() === 'folder:f1,folder:fTrips', stored().join());
+  input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await wait(120);
+  check('⏎ in the empty box opens the first project in sight, never one inside a folded folder', location.hash === '#project/p2', location.hash);
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  app.pageSearch = null; await go('#projects');
+
+  // A project just made is never left inside a folded folder.
+  $('[data-add-project="f1"]').click(); await wait(80);
+  $('#sheet [data-blank]').click(); await wait(120);
+  $('#project-form').elements.name.value = 'Folded newcomer'; $('#project-form').requestSubmit();
+  await until(() => t.projects.some((p) => p.name === 'Folded newcomer') && location.hash.startsWith('#project/'));
+  await go('#projects');
+  check('+ on a folded folder: the new project is made there and its folder is open to show it', t.projects.find((p) => p.name === 'Folded newcomer').folder_id === 'f1' && !folded('f1') && has('[data-fold-block="folder:f1"]', 'folded newcomer') && rowsIn('f1') === 3 && folded('fTrips'), stored().join());
+  chev('fGear').click(); await wait(30);
+  await createFromTemplate(db.templates.find((x) => x.id === 'tplFold'), { anchorKey: new Date().toISOString().slice(0, 10), vars: {}, folderId: 'fGear' });
+  render(); await wait(60);
+  check('a project made from a template opens its folder too', !folded('fGear') && rowsIn('fGear') === 2, stored().join());
+  chev(null).click(); await wait(30);
+  await insertProject('Loose newcomer'); render(); await wait(60);
+  check('a project made by name (it has no folder yet) opens “No folder”', !folded(null) && has('[data-fold-block="folder:none"]', 'loose newcomer'));
+
+  // A folder's own page: the folders inside it fold, with the same memory.
+  await go('#projects/f2');
+  check('a folder’s page: its own projects stay put, each folder inside has a chevron, and Fold all is there', $$('#view [data-fold-block]').length === 2 && folded('fTrips') && !folded('fGear') && rowsIn('fTrips') === 0 && $$('#view a.group-row').filter(seen).length === 4 && !!all() && has('.view-sub', '2 folders inside'), text('.view-sub'));
+  chev('fTrips').click(); await wait(30);
+  check('…a chevron there opens the folder inside', !folded('fTrips') && rowsIn('fTrips') === 1 && !stored().includes('folder:fTrips'));
+  all().click(); await wait(40);
+  check('…Fold all there folds the folders inside and leaves the folder’s own projects', folded('fTrips') && folded('fGear') && $$('#view a.group-row').filter(seen).length === 2 && /open all/i.test(all().textContent));
+  await go('#projects');
+  check('…and Projects remembers what was folded there', folded('fTrips') && folded('fGear') && !folded('f1') && !folded('f2'));
+  await go('#projects/fTrips');
+  check('a folded folder’s own page still lists its projects', has('#view', 'big bend weekend') && $$('#view a.group-row').filter(seen).length === 1 && !all());
+  openAll(); window.scrollTo(0, 0);
+  app.pageSearch = null; await go('#inbox');
 }
 
 // Behaviour that existed before the feature phases; must never regress.

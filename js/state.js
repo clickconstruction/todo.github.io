@@ -132,6 +132,11 @@ export function toggleCollapsed(id) {
   collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id);
   try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed])); } catch { /* private mode */ }
 }
+export function setCollapsed(id, on) { if (collapsed.has(id) !== !!on) toggleCollapsed(id); }
+// A project folder folded on Projects sits in the same set, under a key no action's id can be
+// ("folder:none" is the No folder block). A project just made opens its folder, so it is never out of sight.
+export const foldKey = (folderId) => `folder:${folderId || 'none'}`;
+export const showFolder = (folderId) => setCollapsed(foldKey(folderId), false);
 
 // Every sheet (editors, quick entry, token) shares one <dialog>; each opener starts compact.
 export function openSheet(html) {

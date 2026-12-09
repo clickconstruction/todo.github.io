@@ -1,7 +1,7 @@
 // Project templates in the app: the Templates list (under Projects), New project → from a template
 // (fill the blanks, pick the date, see the preview), Save a project as a template, and the template
 // editor (#template/<id>): an outline of actions with relative dates, blanks and a schedule.
-import { db, app, sb, run, esc, byId, syncRow, toast, openSheet, bySort, sortedTags, tagLabel, $ } from '../state.js';
+import { db, app, sb, run, esc, byId, syncRow, toast, openSheet, bySort, sortedTags, tagLabel, $, showFolder } from '../state.js';
 import { bodyFromProject, blanksOf, preview, flatten, nest, countActions, offsetLabel, describeSchedule, validateBody, STARTERS, dayKey, MAX_DEPTH } from '../templates.js';
 import { localTz } from '../repeat.js';
 import { loadAll } from '../data.js';
@@ -26,6 +26,7 @@ async function updateTemplate(t, fields) {
 export async function createFromTemplate(t, { anchorKey, vars, folderId, name }) {
   const pid = await run(sb.rpc('create_from_template', { template: t.id, anchor: anchorKey, vars, name: name || null, folder: folderId || null, tz: localTz() }));
   await loadAll();
+  showFolder(folderId); // the new project's folder opens on Projects if it was folded
   return Array.isArray(pid) ? pid[0] : pid;
 }
 

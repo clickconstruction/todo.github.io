@@ -1,5 +1,5 @@
 // Reads and writes. Every write goes to Supabase first, then updates `db`.
-import { sb, db, app, run, inflight, syncRow, toast, ask, byId, isOpen, taskSort, onHoldTagFor } from './state.js';
+import { sb, db, app, run, inflight, syncRow, toast, ask, byId, isOpen, taskSort, onHoldTagFor, showFolder } from './state.js';
 import { loadSettings } from './prefs.js';
 import { openCompletionNote } from './editors/completion.js';
 import { saveReminders, refreshReminders } from './editors/notifyField.js';
@@ -471,6 +471,7 @@ export async function insertProject(name) {
   }
   const [row] = await run(sb.from('projects').insert({ name: name.slice(0, 200), status: 'active', kind: 'parallel', sort: db.projects.length }).select());
   db.projects.push(row);
+  showFolder(null); // it has no folder yet: open "No folder" on Projects if that was folded
   toast(`Project “${row.name}” added`);
   return row;
 }

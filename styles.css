@@ -180,6 +180,34 @@ textarea { min-height: 80px; resize: vertical; }
 .folder-go { margin-left: 6px; color: var(--muted); font-weight: 400; }
 .folder-link:hover .folder-go, .folder-link:focus-visible .folder-go { color: inherit; }
 .folder-n { margin-left: 8px; color: var(--muted); font-weight: 400; font-size: 14px; }
+/* A folder folds: the chevron at the left of its heading hides its projects (foldBlock in js/views/projects.js).
+   The rows stay in the page, so the page search finds them; while it filters (#view.ps-on) every folder shows
+   what matched and the chevrons step aside. */
+.folder-name { display: flex; align-items: center; min-width: 0; }
+.folder-words { display: flex; align-items: baseline; flex-wrap: wrap; min-width: 0; } /* a long name's count wraps under the name, not under the chevron */
+.folder-actions { align-items: center; }
+.folder-fold, .folder-fold-gap { flex: none; width: 28px; height: 28px; margin: 0 2px 0 -5px; }
+.folder-fold { position: relative; display: grid; place-items: center; padding: 0; border: none; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.folder-fold::after { content: ''; position: absolute; inset: -8px -2px -8px -11px; } /* a thumb's worth of target */
+.folder-fold:hover { background: var(--surface-2); color: var(--text); }
+/* The bare part of the heading presses the chevron too, and lights it to say so. */
+[data-fold-block] > .folder-title { cursor: pointer; }
+[data-fold-block] > .folder-title:hover:not(:has(a:hover, .icon-btn:hover)) .folder-fold { background: var(--surface-2); color: var(--text); }
+#view.ps-on [data-fold-block] > .folder-title { cursor: auto; }
+.folder-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fold-chev { transform: rotate(90deg); transition: transform .12s ease; }
+.folded .fold-chev { transform: none; }
+.folder-name .folder-link { margin-left: 0; }
+.folder-plain { padding: 2px 6px; }
+/* Folded, the heading wears the red badge its rows would show: their overdue actions, added up. */
+.folder-due { display: none; margin-right: 6px; padding: 0 7px; border-radius: 6px; background: var(--due); color: #fff; font-size: 14px; font-weight: 400; }
+.folder-block.folded .folder-due { display: inline-block; }
+#view:not(.ps-on) .folder-block.folded > .folder-rows { display: none; }
+.folder-block.folded + .folder-block > .folder-title { margin-top: 6px; } /* folded folders close up into a list */
+#view.ps-on .folder-fold { visibility: hidden; }
+#view.ps-on .folder-due, #view.ps-on .fold-all-wrap { display: none; }
+.view-sub .fold-all { padding: 0; font-size: inherit; display: inline-flex; align-items: center; gap: 5px; }
+@media (prefers-reduced-motion: reduce) { .fold-chev { transition: none; } }
 .crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; margin-bottom: 8px; }
 .crumbs .back { margin-bottom: 0; }
 .crumb-sep { color: var(--muted); }
