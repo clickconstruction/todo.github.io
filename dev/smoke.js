@@ -1331,7 +1331,14 @@ async function treeCanvas(check) {
   $('[data-tb="nudge"][data-dx="-1"]').click(); await until(() => t.tree_items.find((x) => x.item_id === 'tx1').stage_id === 'trAs1');
   $('[data-tb="deselect"]').click(); await wait(60);
   // done: what it unlocked; the stage clears
+  const canvasTop = () => Math.round($('[data-tb-canvas]').getBoundingClientRect().top + scrollY);
+  const top0 = canvasTop();
   $('[data-tb-node="task:t9"] [data-tb="done"]').click(); await until(() => has('[data-tb-flash]', 'unlocked'));
+  check('the banner takes no room: the canvas stays where it was under the pointer', canvasTop() === top0, `${top0} → ${canvasTop()}`);
+  $('[data-tb-node="task:tx2"]').click(); await until(() => !$('[data-tb-bar]').hidden);
+  const over = (x, y) => { const p = x.getBoundingClientRect(); const q = y.getBoundingClientRect(); return p.bottom > q.top && p.top < q.bottom && p.right > q.left && p.left < q.right; };
+  check('a toast never lies over the bar it was pressed from', !$('#toast').hidden && !over($('#toast'), $('[data-tb-bar]')), `${Math.round($('#toast').getBoundingClientRect().top)} / ${Math.round($('[data-tb-bar]').getBoundingClientRect().top)}`);
+  $('[data-tb="deselect"]').click(); await wait(60);
   check('done says what it unlocked, on the tree and on the item', has('[data-tb-flash]', 'unlocked', 'pick a trailer size') && node('task:tx2').classList.contains('tb-next') && node('task:tx2').classList.contains('tb-just-open'), text('[data-tb-flash]'));
   $('[data-tb-node="goal:gx2"] [data-tb="done"]').click(); await until(() => has('[data-tb-flash]', 'stage cleared'));
   check('the last item of a stage done: the stage is cleared and says so', has('[data-tb-flash]', 'stage cleared', 'plan') && has('[data-tb-stage="trAs1"]', 'cleared') && $('[data-tb-stage="trAs1"]').classList.contains('cleared'), text('[data-tb-flash]'));

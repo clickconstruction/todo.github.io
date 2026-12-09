@@ -2253,7 +2253,7 @@ dialog .ask-pair { display: grid; grid-template-columns: auto 1fr; column-gap: 1
 
 .tb-name { font: inherit; color: inherit; background: none; border: none; padding: 0 6px; margin: 0 -6px; border-radius: 8px; cursor: text; text-align: left; }
 .tb-name:hover, .tb-name:focus-visible { background: var(--surface-2); outline: none; }
-.tb-counts { margin: 0 0 6px; }
+.tb-counts { display: flex; flex-wrap: wrap; align-items: center; min-height: 34px; margin: 0 0 6px; padding-right: 8px; } /* tall enough for the banner that floats at its right end */
 .tb-wrap { position: relative; }
 .tb-strip { display: none; align-items: center; overflow-x: auto; padding: 2px 0 8px; scrollbar-width: none; }
 .tb-strip::-webkit-scrollbar { display: none; }
@@ -2265,9 +2265,11 @@ dialog .ask-pair { display: grid; grid-template-columns: auto 1fr; column-gap: 1
 .tb-pill.cleared { border-color: color-mix(in srgb, #0d9488 55%, transparent); }
 .tb-pill.cleared em { color: #0d9488; font-weight: 700; }
 .tb-pill-join { flex: none; width: 12px; border-top: 1px solid var(--line); }
-.tb-flash { position: sticky; top: 8px; z-index: 8; display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 8px; pointer-events: none; } /* stays in view: the item just ticked may be far down the page */
+/* What a change unlocked or cleared. It takes no room (height 0) and floats in the line of counts above the
+   canvas, so nothing moves under the pointer when it comes or goes; it sticks to the top of a long page. */
+.tb-flash { position: sticky; top: 46px; z-index: 8; height: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: 8px; pointer-events: none; }
 .tb-flash:empty { display: none; }
-.tb-flash > span { padding: 6px 14px; border-radius: 999px; font-size: 13px; color: #fff; animation: tb-pop .4s cubic-bezier(.2, 1.4, .4, 1); }
+.tb-flash > span { position: relative; top: -38px; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); padding: 6px 14px; border-radius: 999px; font-size: 13px; color: #fff; animation: tb-pop .4s cubic-bezier(.2, 1.4, .4, 1); }
 .tb-flash b { margin-right: 4px; }
 .tb-flash-clear { background: #0d9488; }
 .tb-flash-open { background: var(--accent); }
@@ -2377,6 +2379,8 @@ dialog .ask-pair { display: grid; grid-template-columns: auto 1fr; column-gap: 1
 
 .tb-bar { position: sticky; bottom: 12px; z-index: 12; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 8px 28px rgba(0, 0, 0, .16); }
 .tb-bar[hidden] { display: none; }
+/* While the bar is up, a toast shows at the top: at the bottom it lands on the bar it was pressed from. */
+body:has(.tb-bar:not([hidden])) .toast { bottom: auto; top: calc(env(safe-area-inset-top) + 14px); }
 .tb-bar-t { display: grid; gap: 1px; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .tb-bar-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tb-sep { width: 1px; height: 20px; margin: 0 2px; background: var(--line); }
@@ -2397,6 +2401,9 @@ dialog .ask-pair { display: grid; grid-template-columns: auto 1fr; column-gap: 1
   /* A phone: the same tree as a list by stage. Lines can't be read at this width, so each item says in words
      what it needs and what it unlocks; the strip on top is the map, and editing is by tap (the bar). */
   .tb-strip { display: flex; }
+  .tb-counts { display: block; min-height: 0; }
+  .tb-flash { top: 8px; justify-content: flex-start; }
+  .tb-flash > span { top: 4px; }
   .tb-scroll { overflow: visible; margin: 0; padding: 0; }
   .tb-canvas { display: block; width: auto; min-width: 0; }
   .tb-lines, .tb-slot, .tb-lane, .tb-handle, .tb-ghost-stage, .tb-how { display: none; }
@@ -2412,7 +2419,7 @@ dialog .ask-pair { display: grid; grid-template-columns: auto 1fr; column-gap: 1
   .tb-sep { display: none; }
   .tb-wrap { padding-bottom: 40px; }
   .tb-wrap:has(.tb-bar:not([hidden])) { padding-bottom: 52vh; }
-  body:has(.tb-bar:not([hidden])) .toast { bottom: auto; top: calc(env(safe-area-inset-top) + 58px); } /* never over the bar it was pressed from */
+  body:has(.tb-bar:not([hidden])) .toast { top: calc(env(safe-area-inset-top) + 58px); }
   .tb-add-list { height: 46vh; }
 }
 @media (prefers-reduced-motion: reduce) {
