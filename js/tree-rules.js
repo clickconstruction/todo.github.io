@@ -1,7 +1,10 @@
 // Tech tree, the rules (no imports: the app and the MCP Worker both use them).
 // A node is a goal or a project that takes part in a link, or a goal marked milestone or destination.
 // What a node requires can also be a card (an action or a step): finishing the card opens what waits on it.
-// A card is never the locked one: cards wait on cards through "Waits for".
+// A card can be the locked one too. A card waits on a card through "Waits for" (task_waits: the one truth for
+// that, and what makes a card available everywhere else), so those are read here as requirements between the
+// cards the tree holds. A card that needs a goal, a milestone or a project says so with a link like any other
+// node (tree_links with node_kind 'task'), since "Waits for" can only name a card.
 // A link says "this node requires that one" (tree_links; the database refuses loops). States:
 //   achieved  the goal is achieved / the project completed
 //   open      everything it requires is achieved (or it requires nothing)
@@ -15,7 +18,10 @@
 export const keyOf = (kind, id) => `${kind}:${id}`;
 export const live = (l) => !l.archived_at;
 
-export function buildTree({ goals = [], projects = [], tasks = [], links = [] }) {
+// waits: task_waits rows; only those between two of `tasks` are read. extra: [{ kind, id }] items to show even
+// when nothing links them (what a tree with stages holds). Both are optional: the Worker's whole-library tree
+// passes neither.
+export function buildTree({ goals = [], projects = [], tasks = [], links = [], waits = [], extra = [] }) {
   const nodes = new Map();
   const goalById = new Map(goals.map((g) => [g.id, g]));
   const projectById = new Map(projects.map((p) => [p.id, p]));
@@ -45,6 +51,15 @@ export function buildTree({ goals = [], projects = [], tasks = [], links = [] })
     if (l.state === 'proposed') n.proposed.push({ link: l, key: r.key, title: r.title });
     else { n.requires.push({ link: l, key: r.key }); r.unlocks.push(n.key); }
   });
+  waits.forEach((w) => {
+    if (!taskById.has(w.task_id) || !taskById.has(w.waits_for)) return;
+    const n = add('task', w.task_id); const r = add('task', w.waits_for);
+    if (!n || !r || n.requires.some((x) => x.key === r.key)) return;
+    n.requires.push({ link: { wait: true, task_id: w.task_id, waits_for: w.waits_for }, key: r.key }); r.unlocks.push(n.key);
+  });
+  const linked = new Set(nodes.keys());
+  extra.forEach((x) => add(x.kind, x.id));
+  nodes.forEach((n) => { n.extraOnly = !linked.has(n.key); });
   const shown = [...nodes.values()].filter((n) => !n.gone);
   shown.forEach((n) => {
     n.unmet = n.requires.map((r) => nodes.get(r.key)).filter((r) => r && !r.done && !r.gone);
@@ -126,10 +141,12 @@ export function opensWith(tree, key) {
 
 // Would adding "node requires req" make a loop? (The database refuses too; this is for a plain sentence first.)
 // tasks: the cards, so that a card is known to rest on its project.
-export function wouldLoop(links, node, req, tasks = []) {
+// waits: task_waits rows, since a card that waits for a card rests on it too.
+export function wouldLoop(links, node, req, tasks = [], waits = []) {
   if (node === req) return true;
   const below = new Map();
   tasks.filter((t) => t.project_id).forEach((t) => below.set(keyOf('task', t.id), [keyOf('project', t.project_id)]));
+  waits.forEach((w) => { const k = keyOf('task', w.task_id); if (!below.has(k)) below.set(k, []); below.get(k).push(keyOf('task', w.waits_for)); });
   links.filter((l) => live(l) && l.requires_id).forEach((l) => { const k = keyOf(l.node_kind, l.node_id); if (!below.has(k)) below.set(k, []); below.get(k).push(keyOf(l.requires_kind, l.requires_id)); });
   const seen = new Set(); const stack = [req];
   while (stack.length) { const k = stack.pop(); if (k === node) return true; if (seen.has(k)) continue; seen.add(k); (below.get(k) || []).forEach((x) => stack.push(x)); }
@@ -141,6 +158,123 @@ export function cardTrouble(node, task) {
   if (!task) return 'That card isn’t there.';
   if (node.kind === 'project' && task.project_id === node.id) return 'A project can’t require a card inside itself: on hold, it would hide the card that opens it.';
   return '';
+}
+
+// Why this card can't be locked by that goal or project, in words; '' when it can.
+export function cardLockTrouble(task, req) {
+  if (!task) return 'That card isn’t there.';
+  if (req.kind === 'project' && task.project_id === req.id) return 'A card can’t wait for the project it is in: the project is done when its cards are.';
+  return '';
+}
+
+// ----- trees with stages -----
+// A tree is a named selection of items (tree_items: a goal, a project or a card, each in one stage and one
+// row of that tree) with its own stages (tree_stages, left to right). What an item requires is not the tree's:
+// it comes from the links above, so a lock reads the same in every tree the item is on. A stage only counts:
+// "2 of 3", and cleared when every item in it is done. gate 'stages' is the later option ("must clear this
+// stage first"): it marks the open items of a stage whose earlier stages are not cleared as `gated`, and
+// nothing else changes, so turning it on or off never touches a link.
+const bySortThenAge = (a, b) => (a.sort || 0) - (b.sort || 0) || String(a.created_at || '').localeCompare(String(b.created_at || ''));
+export function stageBoard(tree, { stages = [], items = [], gate = 'none' } = {}) {
+  const cols = stages.filter(live).sort(bySortThenAge);
+  const by = new Map(cols.map((s) => [s.id, []]));
+  const placed = new Map();
+  items.filter(live).forEach((it) => {
+    const node = tree.nodes.get(keyOf(it.item_kind, it.item_id));
+    if (!node || node.gone || !by.has(it.stage_id) || placed.has(node.key)) return;
+    const cell = { item: it, node, row: it.row || 0 };
+    by.get(it.stage_id).push(cell); placed.set(node.key, cell);
+  });
+  let open = true; // false once an earlier stage with items in it is not cleared
+  const out = cols.map((s, index) => {
+    const list = by.get(s.id).sort((a, b) => (a.item.row || 0) - (b.item.row || 0) || String(a.item.created_at || '').localeCompare(String(b.item.created_at || '')));
+    let last = -1; // two items saved on one row (two devices at once): the later one steps down
+    list.forEach((c) => { c.row = Math.max(c.item.row || 0, last + 1); last = c.row; c.stage = s.id; c.col = index; });
+    const done = list.filter((c) => c.node.done).length;
+    const cleared = list.length > 0 && done === list.length;
+    const gated = gate === 'stages' && !open;
+    list.forEach((c) => { c.gated = gated && !c.node.done; });
+    if (list.length && !cleared) open = false;
+    return { stage: s, index, items: list, done, total: list.length, cleared, gated,
+      clearedAt: cleared ? list.map((c) => c.node.at || '').sort().pop() || null : null, rows: last + 1 };
+  });
+  const all = out.flatMap((s) => s.items);
+  const next = all.filter((c) => (c.node.state === 'open' || c.node.state === 'ready') && !c.gated).map((c) => c.node);
+  return { stages: out, placed, next, done: all.filter((c) => c.node.done).length, total: all.length,
+    current: out.find((s) => s.total && !s.cleared) || null, rows: Math.max(0, ...out.map((s) => s.rows)) };
+}
+// Where things sit after one item moves to a cell: it takes the cell, and what was there steps down, pushing
+// what is right under it only as far as the next free row. → the rows to write: [{ id, stage_id, row }]
+export function placeAt(items, id, stageId, row) {
+  const r = Math.max(0, Math.round(row) || 0);
+  const col = items.filter((x) => live(x) && x.stage_id === stageId && x.id !== id).sort((a, b) => (a.row || 0) - (b.row || 0));
+  const out = [{ id, stage_id: stageId, row: r }];
+  let cur = r;
+  col.filter((x) => (x.row || 0) >= r).forEach((x) => { if ((x.row || 0) > cur) return; cur += 1; out.push({ id: x.id, stage_id: stageId, row: cur }); });
+  return out;
+}
+// What a change did, from two readings of the same tree: which items came unlocked and which stages cleared.
+export const boardSnap = (board) => ({ states: Object.fromEntries([...board.placed.values()].map((c) => [c.node.key, c.node.state])), cleared: Object.fromEntries(board.stages.map((s) => [s.stage.id, s.cleared])) });
+export function boardDiff(before, after) {
+  if (!before || !after) return { unlocked: [], cleared: [] };
+  return { unlocked: Object.keys(after.states).filter((k) => before.states[k] === 'locked' && ['open', 'ready'].includes(after.states[k])),
+    cleared: Object.keys(after.cleared).filter((k) => before.cleared[k] === false && after.cleared[k]) };
+}
+// A first drawing for a new tree, from a goal (everything it rests on, and the projects that serve it), a
+// project (its open cards) or a folder (its live projects and what they rest on). Stages come from how deep
+// each item sits under the others: what nothing here requires is in the first. Nothing is linked or changed.
+// from: { kind: 'goal' | 'project' | 'folder', id } → { name, stages: [name], items: [{ kind, id, stage, row }] }
+export function drawFrom({ from, goals = [], projects = [], folders = [], tasks = [], links = [], waits = [] }) {
+  const liveP = (p) => p.status === 'active' || p.status === 'on_hold';
+  const seeds = []; let name = ''; let last = null;
+  if (from.kind === 'goal') {
+    const g = goals.find((x) => x.id === from.id);
+    if (!g) return null;
+    name = g.title; last = keyOf('goal', g.id);
+    seeds.push({ kind: 'goal', id: g.id }, ...projects.filter((p) => p.goal_id === g.id && liveP(p)).map((p) => ({ kind: 'project', id: p.id })));
+  } else if (from.kind === 'project') {
+    const p = projects.find((x) => x.id === from.id);
+    if (!p) return null;
+    name = p.name;
+    seeds.push(...tasks.filter((t) => t.project_id === p.id && !t.parent_id && !t.completed_at && !t.dropped_at).sort(bySortThenAge).map((t) => ({ kind: 'task', id: t.id })));
+  } else {
+    const f = folders.find((x) => x.id === from.id);
+    if (!f) return null;
+    name = f.name;
+    seeds.push(...projects.filter((p) => p.folder_id === f.id && liveP(p)).sort(bySortThenAge).map((p) => ({ kind: 'project', id: p.id })));
+  }
+  const seedTasks = new Set(seeds.filter((x) => x.kind === 'task').map((x) => x.id));
+  const cards = tasks.filter((t) => seedTasks.has(t.id) || links.some((l) => live(l) && ((l.requires_kind === 'task' && l.requires_id === t.id) || (l.node_kind === 'task' && l.node_id === t.id))));
+  const tree = buildTree({ goals, projects, tasks: cards, links, waits, extra: seeds });
+  const keys = new Map(); // everything the seeds rest on comes along
+  const take = (n) => { if (!n || n.gone || keys.has(n.key)) return; keys.set(n.key, n); n.requires.forEach((r) => take(tree.nodes.get(r.key))); };
+  seeds.forEach((x) => take(tree.nodes.get(keyOf(x.kind, x.id))));
+  const depth = new Map();
+  const depthOf = (n, seen = new Set()) => {
+    if (depth.has(n.key)) return depth.get(n.key);
+    if (seen.has(n.key)) return 0;
+    seen.add(n.key);
+    const below = n.requires.map((r) => keys.get(r.key)).filter(Boolean);
+    const d = below.length ? 1 + Math.max(...below.map((r) => depthOf(r, seen))) : 0;
+    depth.set(n.key, d);
+    return d;
+  };
+  keys.forEach((n) => depthOf(n));
+  const count = Math.max(3, 1 + Math.max(0, ...depth.values()));
+  if (last && keys.has(last) && keys.size > 1) depth.set(last, count - 1); // where it all leads sits at the far end
+  const rowOf = new Map(); const used = new Map();
+  const order = [...keys.values()].sort((a, b) => depth.get(a.key) - depth.get(b.key));
+  const seedAt = new Map(seeds.map((x, i) => [keyOf(x.kind, x.id), i]));
+  order.sort((a, b) => depth.get(a.key) - depth.get(b.key) || (seedAt.get(a.key) ?? 1e6) - (seedAt.get(b.key) ?? 1e6) || a.title.localeCompare(b.title)).forEach((n) => {
+    const d = depth.get(n.key);
+    const below = n.requires.map((r) => rowOf.get(r.key)).filter((v) => v !== undefined);
+    let r = below.length ? Math.min(...below) : 0;
+    if (!used.has(d)) used.set(d, new Set());
+    while (used.get(d).has(r)) r += 1;
+    used.get(d).add(r); rowOf.set(n.key, r);
+  });
+  return { name, stages: Array.from({ length: count }, (_, i) => `Stage ${i + 1}`),
+    items: order.map((n) => ({ kind: n.kind, id: n.id, stage: depth.get(n.key), row: rowOf.get(n.key) })) };
 }
 
 // ----- links already written into the library, in words -----

@@ -125,8 +125,25 @@ function ancestorDeferred(t) {
   return false;
 }
 
+// Cards locked on the tech tree: a link says the card needs a goal, a milestone or a project that isn't done yet
+// (tree_links with node_kind 'task'; a card that needs a card is "Waits for", above). Worked out once per pass.
+let LOCKS = null;
+export function treeLocked(t) {
+  if (!LOCKS) {
+    LOCKS = new Set();
+    (db.treeLinks || []).forEach((l) => {
+      if (l.archived_at || l.state !== 'accepted' || l.node_kind !== 'task' || !l.requires_id) return;
+      const r = l.requires_kind === 'goal' ? (db.goals || []).find((g) => g.id === l.requires_id) : l.requires_kind === 'project' ? db.projects.find((p) => p.id === l.requires_id) : null;
+      if (r && !['achieved', 'completed', 'dropped'].includes(r.status)) LOCKS.add(l.node_id);
+    });
+    queueMicrotask(() => { LOCKS = null; });
+  }
+  return LOCKS.has(t.id);
+}
+
 export function isAvailable(t) {
   if (!isOpen(t) || isDeferred(t) || ancestorDeferred(t)) return false;
+  if (treeLocked(t)) return false; // locked on the tech tree
   const p = projectOf(t);
   if (p && (p.status !== 'active' || isDeferred(p))) return false; // a deferred project hides its actions
   if (heldBy(t)) return false; // parked by an on-hold tag

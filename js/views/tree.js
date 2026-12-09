@@ -7,23 +7,30 @@ import { db, app, sb, run, esc, byId, toast, openSheet, syncRow, isOpen, taskSor
 import { fmtDate } from '../dates.js';
 import { buildTree, keyOf, opensWith, wouldLoop, cardTrouble, proposeFromLibrary, treeReview, live } from '../tree-rules.js';
 import { saveSettings } from '../prefs.js';
+import { viewTrees, viewBoard, mountBoard, boardById } from './tree-canvas.js';
 
 // The cards the tree needs: the ones a link names (loaded apart when they were finished a while ago).
 // Both are looked up once per screen draw, not once per link: with thousands of cards a scan for each link,
 // and a fresh tree for each part of the page, added up. Dropped after the current pass (microtask).
 let PASS = null;
 const pass = () => { if (!PASS) { PASS = { cards: null, tree: null }; queueMicrotask(() => { PASS = null; }); } return PASS; };
-const cardById = (id) => { const c = pass(); if (!c.cards) c.cards = new Map([...(db.treeTasks || []), ...db.tasks].map((t) => [t.id, t])); return c.cards.get(id) || null; };
-const linkedCards = () => [...new Set((db.treeLinks || []).filter((l) => live(l) && l.requires_kind === 'task').map((l) => l.requires_id))].map(cardById).filter(Boolean);
-export const treeOf = () => { const c = pass(); if (!c.tree) c.tree = buildTree({ goals: db.goals || [], projects: db.projects || [], tasks: linkedCards(), links: db.treeLinks || [] }); return c.tree; };
+export const cardById = (id) => { const c = pass(); if (!c.cards) c.cards = new Map([...(db.treeTasks || []), ...db.tasks].map((t) => [t.id, t])); return c.cards.get(id) || null; };
+// What trees with stages hold (tree_items): shown whether or not anything links them.
+const placedItems = () => (db.treeItems || []).filter(live).map((x) => ({ kind: x.item_kind, id: x.item_id }));
+// The cards the tree knows: what a link requires, what a link locks, and what sits on a tree with stages.
+// "Waits for" between two of them is read as a requirement (js/tree-rules.js).
+const linkedCards = () => [...new Set([...(db.treeLinks || []).filter((l) => live(l) && l.requires_kind === 'task').map((l) => l.requires_id), ...(db.treeLinks || []).filter((l) => live(l) && l.node_kind === 'task').map((l) => l.node_id),
+  ...placedItems().filter((x) => x.kind === 'task').map((x) => x.id)])].map(cardById).filter(Boolean);
+export const treeOf = () => { const c = pass(); if (!c.tree) c.tree = buildTree({ goals: db.goals || [], projects: db.projects || [], tasks: linkedCards(), links: db.treeLinks || [], waits: db.taskWaits || [], extra: placedItems() }); return c.tree; };
 const fresh = () => { PASS = null; }; // after a write, within the same pass
+export const freshTree = fresh;
 const n = (x) => Number(x || 0).toLocaleString();
 const plural = (k, one, many = `${one}s`) => `${n(k)} ${k === 1 ? one : many}`;
 const stepBack = (k) => `${plural(k, 'action')} ${k === 1 ? 'steps' : 'step'} back`;
 const openActions = (projectId) => db.tasks.filter((t) => t.project_id === projectId && isOpen(t)).length;
-const hrefOf = (node) => (node.kind === 'goal' ? `#goal/${node.id}` : node.kind === 'task' ? `#task/${node.id}` : `#project/${node.id}`);
-const TYPE = { goal: 'Goal', milestone: 'Milestone', destination: 'Destination', project: 'Project', card: 'Card' };
-const short = (t, max = 34) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s; };
+export const hrefOf = (node) => (node.kind === 'goal' ? `#goal/${node.id}` : node.kind === 'task' ? `#task/${node.id}` : `#project/${node.id}`);
+export const TYPE = { goal: 'Goal', milestone: 'Milestone', destination: 'Destination', project: 'Project', card: 'Card' };
+export const short = (t, max = 34) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s; };
 
 // Anything that changes data redraws the screen; the tree worked out before the change is then stale.
 const draw = () => { fresh(); app.render(); };
@@ -37,7 +44,7 @@ export function treeSummary() {
     chips: `${t.proposals.length ? `<span class="chip warn">${plural(t.proposals.length, 'proposed link')}</span>` : ''}${c.ready ? `<span class="chip acc">${n(c.ready)} unlocked</span>` : ''}` };
 }
 
-function stateLine(node) {
+export function stateLine(node) {
   if (node.state === 'achieved') return `✓ achieved${node.at ? ` ${esc(fmtDate(node.at))}` : ''}`;
   if (node.state === 'locked') {
     const first = node.unmet[0];
@@ -62,8 +69,14 @@ function nodeHtml(node, place = null) {
 // Past this many items the whole tree is not drawn at once: it opens on its branches, one to a card.
 const BIG = 40;
 const PROPS_FLAT = 6;
+// #horizons/tree is the list of trees; #horizons/tree/<tree id> one tree with its stages (both in
+// js/views/tree-canvas.js); #horizons/tree/all the whole library's links in one drawing, as before.
 export function viewTree(focus) {
   if (focus === 'review') return viewTreeReview();
+  if (!focus) return viewTrees();
+  const board = boardById(focus);
+  if (board) return viewBoard(board);
+  if (focus === 'all') focus = '';
   const tree = treeOf();
   // A focus is a destination (its path) or any item ("kind:id": the branch it sits in).
   const at = focus && (tree.nodes.get(focus.includes(':') ? focus : keyOf('goal', focus)) || null);
@@ -103,7 +116,7 @@ export function viewTree(focus) {
   const rowOf = new Map(rows.map((r, i) => [r, i + 1]));
   const cols = [...new Set(placed.map((x) => x.col))].sort((a, b) => a - b);
   const colOf = new Map(cols.map((r, i) => [r, i + 1]));
-  const loose = nodes.filter((x) => !x.col);
+  const loose = nodes.filter((x) => !x.col && !x.extraOnly); // what only sits on a tree with stages is shown there
   const big = !at && placed.length > BIG;
   const branchCard = (g) => {
     const ends = g.filter((x) => !x.unlocks.some((k) => keys.has(k))).sort((a, b) => b.depth - a.depth);
@@ -115,8 +128,8 @@ export function viewTree(focus) {
       <span class="hint">${plural(g.length, 'item')} · ${n(done)} done · ${n(open.length)} open${open.length ? ` · next: ${esc(short(open.sort((a, b) => a.depth - b.depth)[0].title, 28))}` : ''}</span></a>`;
   };
   const canvas = placed.length ? `<div class="tt-scroll"><div class="tt-canvas" data-tt-canvas data-tt-keys="${at ? esc([...keys].join(' ')) : ''}" style="--tt-cols:${cols.length}"><svg class="tt-lines" aria-hidden="true"></svg>${placed.map((x) => nodeHtml(x, { col: colOf.get(x.col), row: rowOf.get(x.row) })).join('')}</div></div>` : '';
-  return `<a class="back" href="${at ? '#horizons/tree' : '#horizons'}">‹ ${at ? 'The whole tree' : 'Horizons'}</a>
-    <div class="view-head"><h1 class="horizons">${dest ? esc(dest.title) : at ? 'A branch' : 'Tech tree'}</h1><span class="head-actions"><a class="btn small" href="#horizons/tree/review" title="What did I unlock, what is open and am I working on it, and is every destination still one I want?">Review</a><button class="btn small" data-tt="find" title="Look for links already written in your library: “(phase 2)” in a project’s name, “Start when…” in an action or a project’s notes">Find links in my library</button><button class="btn small primary" data-tt="link">+ Link</button></span></div>
+  return `<a class="back" href="${at ? '#horizons/tree/all' : '#horizons/tree'}">‹ ${at ? 'The whole tree' : 'Trees'}</a>
+    <div class="view-head"><h1 class="horizons">${dest ? esc(dest.title) : at ? 'A branch' : 'The whole tree'}</h1><span class="head-actions"><a class="btn small" href="#horizons/tree/review" title="What did I unlock, what is open and am I working on it, and is every destination still one I want?">Review</a><button class="btn small" data-tt="find" title="Look for links already written in your library: “(phase 2)” in a project’s name, “Start when…” in an action or a project’s notes">Find links in my library</button><button class="btn small primary" data-tt="link">+ Link</button></span></div>
     <p class="view-sub">${dest ? 'What this destination rests on.' : at ? 'Everything joined to it, one way or the other.' : 'Do certain things to unlock future things. A link says what a goal or project requires; a locked project belongs on hold until what it needs is done.'}</p>
     ${tree.shown.length ? `<p class="hint tt-counts">${n(c.achieved)} achieved · ${n(c.open)} open now · ${n(c.locked)} locked${c.unmapped ? ` · ${n(c.unmapped)} with no path yet` : ''}</p>` : ''}
     ${proposals.length ? `<div class="tt-props" role="region" aria-label="Proposed links"><div class="tt-props-h"><b>${plural(proposals.length, 'proposed link')}</b><span class="hint">Nothing changes until you accept.</span><button class="btn small" data-tt="accept-all">Accept all</button></div>
@@ -240,6 +253,7 @@ function viewTreeReview() {
 
 // Lines from what is required to what requires it; dashed while only proposed. Drawn from where the nodes landed.
 export function drawTree() {
+  mountBoard(); // a tree with stages draws itself
   const canvas = $('[data-tt-canvas]');
   if (!canvas) return;
   const svg = $('.tt-lines', canvas);
@@ -271,13 +285,13 @@ async function reloadLinks() {
   const [links, goals] = await Promise.all([run(sb.from('tree_links').select('*').is('archived_at', null)), run(sb.from('goals').select('*').order('sort'))]);
   db.treeLinks = links; db.goals = goals;
 }
-async function setProject(id, status) {
+export async function setProject(id, status) {
   const p = byId(db.projects, id);
   const [row] = await run(sb.from('projects').update({ status }).eq('id', id).select());
   if (p && row) syncRow('projects', p, row);
 }
 // After a link is added or accepted: an active project that is now locked is offered a place on hold.
-function offerHold(nodeKey) {
+export function offerHold(nodeKey) {
   const node = treeOf().nodes.get(nodeKey);
   if (!node || node.kind !== 'project' || node.state !== 'locked' || node.held) return false;
   const k = openActions(node.id);
@@ -286,7 +300,7 @@ function offerHold(nodeKey) {
 }
 export async function addLink(nodeKey, reqKey, { quiet = false } = {}) {
   if (reqKey.startsWith('task:')) { const why = cardTrouble({ kind: nodeKey.split(':')[0], id: nodeKey.split(':')[1] }, cardById(reqKey.split(':')[1])); if (why) { toast(why); return null; } }
-  if (wouldLoop(db.treeLinks || [], nodeKey, reqKey, db.tasks)) { toast(nodeKey === reqKey ? 'It can’t require itself' : 'That would make a loop: it already rests on this one'); return null; }
+  if (wouldLoop(db.treeLinks || [], nodeKey, reqKey, db.tasks, db.taskWaits || [])) { toast(nodeKey === reqKey ? 'It can’t require itself' : 'That would make a loop: it already rests on this one'); return null; }
   const [nk, ni] = nodeKey.split(':'); const [rk, ri] = reqKey.split(':');
   if ((db.treeLinks || []).some((l) => live(l) && l.state === 'accepted' && l.node_kind === nk && l.node_id === ni && l.requires_id === ri)) { toast('That link is already there'); return null; }
   const [row] = await run(sb.from('tree_links').insert({ node_kind: nk, node_id: ni, requires_kind: rk, requires_id: ri }).select());
@@ -334,7 +348,7 @@ async function findLinks() {
   draw();
   toast(`${plural(made.length, 'link')} found · accept the ones that are right`);
 }
-async function achieve(key) {
+export async function achieve(key) {
   const tree = treeOf();
   const node = tree.nodes.get(key);
   if (!node || node.kind !== 'goal') return;
@@ -353,7 +367,7 @@ async function achieve(key) {
 // "This" (a goal or project) on the left, what it "requires" on the right (a goal, a project, or any card or
 // step inside one). Each side is the library as a hierarchy (folder › project › card › step) with a search
 // that keeps matches under what they belong to. Under them, the link in a sentence and what it would change.
-const words = (q) => String(q || '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
+export const words = (q) => String(q || '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
 const hit = (text, ws) => { const t = String(text || '').toLowerCase(); return ws.every((w) => t.includes(w)); };
 const marked = (text, ws) => {
   let out = esc(text);
@@ -366,7 +380,7 @@ const stepsIn = (taskId) => db.tasks.filter((t) => t.parent_id === taskId && isO
 const MAX_HITS = 80;
 
 // The rows one side shows: [{ kind: head | goal | project | task | new, key?, label, depth, open?, more?, chips }]
-function rowsFor(side, st) {
+export function rowsFor(side, st) {
   const ws = words(st.q[side]);
   const rows = [];
   const tree = treeOf();
@@ -420,10 +434,9 @@ function rowsFor(side, st) {
   return rows;
 }
 const ICON = { goal: '🎯', project: '🗂️', task: '○', new: '＋' };
-function listHtml(side, st) {
-  const ws = words(st.q[side]);
-  const picked = st[side];
-  return rowsFor(side, st).map((r) => {
+const listHtml = (side, st) => rowsHtml(rowsFor(side, st), side, st[side], words(st.q[side]));
+export function rowsHtml(rows, side, picked, ws) {
+  return rows.map((r) => {
     if (r.kind === 'head') return `<div class="tl-head"><span aria-hidden="true">${r.icon}</span> ${esc(r.label)}</div>`;
     if (r.kind === 'none') return `<div class="tl-none" style="--d:${r.depth}">${esc(r.label)}</div>`;
     return `<div class="tl-row ${picked === r.key ? 'on' : ''} ${r.dim ? 'dim' : ''}" style="--d:${r.depth}" role="option" aria-selected="${picked === r.key}" data-tl-pick="${esc(r.key)}" data-side="${side}" tabindex="-1">
@@ -447,7 +460,7 @@ function effect(st) {
   if (!isNew) {
     if (st.node === st.req) return no('It can’t require itself.');
     if (rk === 'task') { const why = cardTrouble({ kind: nk, id: ni }, reqRow); if (why) return no(why); }
-    if (wouldLoop(db.treeLinks || [], st.node, st.req, db.tasks)) return no('That would make a loop: it already rests on this one.');
+    if (wouldLoop(db.treeLinks || [], st.node, st.req, db.tasks, db.taskWaits || [])) return no('That would make a loop: it already rests on this one.');
     if ((db.treeLinks || []).some((l) => live(l) && l.state === 'accepted' && l.node_kind === nk && l.node_id === ni && l.requires_id === ri)) return no('That link is already there.');
   }
   const met = !isNew && (rk === 'goal' ? reqRow.status === 'achieved' : rk === 'project' ? reqRow.status === 'completed' : !!reqRow.completed_at);

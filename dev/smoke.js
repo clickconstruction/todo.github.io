@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, pageSearch, projectsSearch, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, pageSearch, projectsSearch, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -1167,7 +1167,7 @@ async function techTree(check) {
   check('Horizons has a Tech tree row under the six levels', !!trow && has('.hz-tree-row', 'tech tree') && $$('.hz-level').length === 6 && has(undefined, 'across the levels'));
   check('the row is laid out like a level: icon, words, arrow on one line, same height and colours', getComputedStyle(trow).display === 'flex' && Math.abs(box(trow).height - box(lvl).height) < 12 && box($('.hz-go', trow)).left > box($('.hz-main', trow)).left + 100 && Math.abs(box($('.hz-alt', trow)).top - box($('.hz-main', trow)).top) < 30
     && getComputedStyle($('b', trow)).color === getComputedStyle($('b', lvl)).color && box($('.hz-main', trow)).left === box($('.hz-main', lvl)).left, `${Math.round(box(trow).height)} vs ${Math.round(box(lvl).height)}`);
-  await go('#horizons/tree');
+  await go('#horizons/tree/all');
   check('a destination shows before anything is linked, with no path yet', has('.tt-dest', 'significant physical assets', 'no path yet') && !!$('.tt-loose [data-tt-node="goal:tgD"]') && has(undefined, 'not linked yet') && links().length === 0);
   proj('tpC').status = 'on_hold';
 
@@ -1222,12 +1222,12 @@ async function techTree(check) {
   const before = links().length;
   await addLink('project:tp1', 'goal:tgD', { quiet: true }); await wait(100);
   check('a loop is refused, in words', links().length === before && has('#toast', 'loop'));
-  await go('#horizons/tree'); await wait(150);
+  await go('#horizons/tree/all'); await wait(150);
   check('the destination shows its path and what is next', has('.tt-dest', 'significant physical assets', '0 of 4', 'next: real estate feeder') && node('goal:tgD').classList.contains('tt-locked'), text('.tt-dest'));
   check('columns run from what comes first to the destination', node('project:tp1').style.gridColumnStart === '1' && node('goal:tgD').style.gridColumnStart === '4' && new Set(['project:tp1', 'project:tp2', 'project:tp3', 'goal:tgD'].map((k) => node(k).style.gridRowStart)).size === 1 && $$('.tt-lines > path').length === links().filter((l) => l.requires_id).length);
   $('.tt-dest').click(); await until(() => location.hash === '#horizons/tree/tgD'); await wait(150);
   check('a destination opens its own branch', has('#view h1', 'significant physical assets') && !!node('project:tp1') && !node('project:tpA') && $$('.tt-node').length === 4);
-  await go('#horizons/tree'); await wait(100);
+  await go('#horizons/tree/all'); await wait(100);
 
   // Completing phase 1 unlocks phase 2, which is on hold: ready to start.
   proj('tp1').status = 'completed'; proj('tp1').completed_at = iso(0); await loadAll(); (await import('/js/router.js')).render(); await wait(150);
@@ -1246,6 +1246,121 @@ async function techTree(check) {
   check('dismissed and removed links are archived, never deleted', t.tree_links.length === 6 && t.tree_links.filter((l) => l.archived_at).length === 2 && node('project:tp3').classList.contains('tt-open') && has('#toast', 'link removed', 'undo'));
   await go('#horizons');
   check('the ladder sums the tree up', has('.hz-tree-row', 'tech tree', 'open', 'achieved', 'locked'), text('.hz-tree-row'));
+}
+
+// Tech tree, trees with stages (mock only so far): the rules that need no screen (where a stage stands, where
+// items sit after a move, what a change unlocked, a first drawing, loops through "Waits for", the optional
+// stage gate), then the canvas itself: the list of trees, a link made and a loop refused without a drag,
+// done says what it unlocked, a stage clears, a new tree, and the whole tree still one press away.
+async function treeCanvas(check) {
+  const R = await import('/js/tree-rules.js');
+  const until = async (fn, ms = 3000) => { for (let i = 0; i < ms / 50 && !fn(); i++) await wait(50); return fn(); };
+  // ---- rules ----
+  const card = (id, extra = {}) => ({ id, title: id.toUpperCase(), project_id: 'p', parent_id: null, completed_at: null, dropped_at: null, sort: 0, created_at: `2026-01-0${id.length}`, ...extra });
+  const goals = [{ id: 'g', title: 'There', kind: 'destination', status: 'active' }, { id: 'm', title: 'Agreed', kind: 'milestone', status: 'active' }];
+  const projects = [{ id: 'p', name: 'P', status: 'active' }, { id: 'q', name: 'Q', status: 'on_hold', folder_id: 'f' }];
+  const link = (n, r, extra = {}) => ({ id: `${n}-${r}`, node_kind: n.split(':')[0], node_id: n.split(':')[1], requires_kind: r.split(':')[0], requires_id: r.split(':')[1], state: 'accepted', archived_at: null, ...extra });
+  const world = (done = []) => {
+    const tasks = [card('a', { sort: 1 }), card('b', { sort: 2 }), card('c', { sort: 3 })].map((t) => (done.includes(t.id) ? { ...t, completed_at: '2026-12-01T00:00:00Z' } : t));
+    const waits = [{ task_id: 'b', waits_for: 'a' }];
+    const links = [link('task:c', 'goal:m'), link('project:q', 'task:c'), link('goal:g', 'project:q')];
+    return { goals: goals.map((x) => (done.includes(x.id) ? { ...x, status: 'achieved', achieved_at: '2026-12-02T00:00:00Z' } : x)), projects, tasks, waits, links };
+  };
+  const stages = [{ id: 's1', sort: 0 }, { id: 's2', sort: 1 }, { id: 's3', sort: 2 }];
+  const items = [['a', 'task', 's1', 0], ['m', 'goal', 's1', 1], ['b', 'task', 's2', 0], ['c', 'task', 's2', 2], ['q', 'project', 's3', 0], ['g', 'goal', 's3', 1]].map(([id, kind, stage, row]) => ({ id: `i${id}`, item_kind: kind, item_id: id, stage_id: stage, row, archived_at: null }));
+  const board = (done, gate) => { const w = world(done); return R.stageBoard(R.buildTree({ ...w, extra: items.map((x) => ({ kind: x.item_kind, id: x.item_id })) }), { stages, items, gate }); };
+  const b0 = board([]);
+  const st = (b, k) => b.placed.get(k).node.state;
+  check('rules: a card that waits for a card is locked by it; a card behind a milestone too', st(b0, 'task:b') === 'locked' && st(b0, 'task:c') === 'locked' && st(b0, 'task:a') === 'open' && b0.placed.get('task:b').node.unmet[0].key === 'task:a');
+  check('rules: stages count, and the current one is the first not cleared', b0.stages.map((s) => `${s.done}/${s.total}`).join(' ') === '0/2 0/2 0/2' && b0.current.stage.id === 's1' && b0.next.map((x) => x.key).sort().join() === 'goal:m,task:a' && b0.rows === 3);
+  const b1 = board(['a']);
+  const d1 = R.boardDiff(R.boardSnap(b0), R.boardSnap(b1));
+  check('rules: finishing a card unlocks what waited for it, and only that', d1.unlocked.join() === 'task:b' && d1.cleared.length === 0, JSON.stringify(d1));
+  const b2 = board(['a', 'm']);
+  const d2 = R.boardDiff(R.boardSnap(b1), R.boardSnap(b2));
+  check('rules: the last item done clears the stage and opens the card the milestone locked', d2.cleared.join() === 's1' && d2.unlocked.join() === 'task:c' && b2.stages[0].cleared && b2.current.stage.id === 's2', JSON.stringify(d2));
+  check('rules: an empty stage is never "cleared"', !R.stageBoard(R.buildTree(world()), { stages, items: [] }).stages[0].cleared);
+  const gated = board(['a'], 'stages');
+  check('rules: the stage gate (off unless a tree asks) marks open items past an uncleared stage, and changes no lock', gated.placed.get('task:b').gated === true && gated.placed.get('task:a').gated === false && !gated.next.some((x) => x.key === 'task:b') && b1.placed.get('task:b').gated === false && st(gated, 'task:b') === 'open');
+  const cells = (rows) => rows.map((x) => `${x.id}@${x.stage_id}:${x.row}`).join(' ');
+  check('rules: a move takes the cell and what was there steps down only as far as the next gap', cells(R.placeAt(items, 'ia', 's2', 0)) === 'ia@s2:0 ib@s2:1' && cells(R.placeAt(items, 'ig', 's3', 0)) === 'ig@s3:0 iq@s3:1' && cells(R.placeAt(items, 'ia', 's2', 1)) === 'ia@s2:1');
+  const w = world();
+  check('rules: a loop through "Waits for" and a tree link is seen', R.wouldLoop(w.links, 'task:a', 'goal:g', w.tasks, w.waits) === false && R.wouldLoop(w.links, 'goal:m', 'goal:g', w.tasks, w.waits) === true && R.wouldLoop([], 'task:a', 'task:b', w.tasks, w.waits) === true && R.wouldLoop([], 'task:a', 'task:b', w.tasks, []) === false);
+  check('rules: a card can’t be locked by the project it is in', /project it is in/.test(R.cardLockTrouble(w.tasks[0], { kind: 'project', id: 'p' })) && R.cardLockTrouble(w.tasks[0], { kind: 'project', id: 'q' }) === '' && R.cardLockTrouble(w.tasks[0], { kind: 'goal', id: 'm' }) === '');
+  const fromP = R.drawFrom({ from: { kind: 'project', id: 'p' }, ...w });
+  const at = (d, k) => { const x = d.items.find((y) => `${y.kind}:${y.id}` === k); return x ? x.stage : -1; };
+  check('rules: a tree drawn from a project puts each card after what it rests on, and brings what locks it', fromP.name === 'P' && fromP.stages.length >= 3 && at(fromP, 'task:a') === 0 && at(fromP, 'task:b') === 1 && at(fromP, 'goal:m') === 0 && at(fromP, 'task:c') === 1 && at(fromP, 'project:q') === -1, JSON.stringify(fromP.items));
+  const fromG = R.drawFrom({ from: { kind: 'goal', id: 'g' }, ...w });
+  check('rules: drawn from a goal, the goal is in the last stage with its whole path before it', fromG.name === 'There' && at(fromG, 'goal:g') === fromG.stages.length - 1 && at(fromG, 'goal:m') === 0 && at(fromG, 'task:c') === 1 && at(fromG, 'project:q') === 2 && new Set(fromG.items.map((x) => `${x.stage}:${x.row}`)).size === fromG.items.length, JSON.stringify(fromG.items));
+  check('rules: drawn from a folder, its live projects', R.drawFrom({ from: { kind: 'folder', id: 'f' }, ...w, folders: [{ id: 'f', name: 'F' }] }).items.some((x) => x.kind === 'project' && x.id === 'q') && R.drawFrom({ from: { kind: 'folder', id: 'nope' }, ...w }) === null);
+
+  // ---- the canvas, on the two demo trees ----
+  window.__mock.demoTrees();
+  const { loadAll } = await import('/js/data.js');
+  await loadAll();
+  (await import('/js/views/tree.js')).freshTree();
+  const t = T();
+  const node = (k) => $(`[data-tb-node="${k}"]`);
+  await go('#horizons/tree'); await wait(150);
+  check('Tech tree is a list of trees, with the whole tree and a way to make one', $$('[data-tb-tree]').length === 2 && has('[data-tb-tree="trA"]', 'driveway trailer', 'stage 1 of 4', '1 of 8 done') && !!$('.tb-tree-all[href="#horizons/tree/all"]') && !!$('.tb-tree-new') && !!$('a[href="#horizons/tree/review"]'), text('.tb-trees'));
+  await go('#horizons/tree/trA'); await until(() => $('.tb-edge')); await wait(100);
+  check('a tree draws its stages, items and links', $$('.tb-head').length === 4 && $$('.tb-node').length === 8 && $$('.tb-edge').length === 6 && has('[data-tb-stage="trAs1"]', 'plan', '1 of 3'), `${$$('.tb-node').length} items, ${$$('.tb-edge').length} links`);
+  check('locked items say what they need; open ones are marked next', has('[data-tb-node="task:tx2"]', 'needs measure driveway') && node('task:tx2').classList.contains('tb-locked') && $$('.tb-next').length === 2);
+  check('a card locked on a tree is not available anywhere', !(await import('/js/availability.js')).isAvailable(t.tasks.find((x) => x.id === 'tx4')) && (await import('/js/availability.js')).isAvailable(t.tasks.find((x) => x.id === 't9')));
+  // a link without a drag: select, Comes before…, press the other item
+  node('task:tx1').click(); await wait(80);
+  check('pressing an item selects it and shows the bar', node('task:tx1').classList.contains('sel') && !$('[data-tb-bar]').hidden && has('[data-tb-bar]', 'check hoa rules', 'comes before', 'take off this tree'));
+  $('[data-tb="pick"][data-dir="before"]').click(); await wait(80);
+  check('Comes before…: the bar asks, and what can’t be picked is greyed', has('[data-tb-bar]', 'pick what comes after') && $$('.tb-can').length > 0);
+  node('task:tx2').click(); await until(() => t.task_waits.some((x) => x.task_id === 'tx2' && x.waits_for === 'tx1'));
+  check('two cards are linked with "Waits for", the link the cards already use', t.task_waits.some((x) => x.task_id === 'tx2' && x.waits_for === 'tx1') && has('#toast', 'pick a trailer size', 'undo'), text('#toast'));
+  await until(() => $$('.tb-edge').length === 7);
+  check('and the line is drawn', $$('.tb-edge').length === 7);
+  // a loop is refused in words
+  node('task:tx4').click(); await wait(80);
+  $('[data-tb="pick"][data-dir="before"]').click(); await wait(80);
+  const before = t.task_waits.length + t.tree_links.length;
+  check('what would make a loop is greyed', node('task:t9').classList.contains('tb-cant'));
+  node('task:t9').click(); await wait(150);
+  check('a loop is refused in a sentence and nothing is saved', has('#toast', 'loop') && t.task_waits.length + t.tree_links.length === before, text('#toast'));
+  $('[data-tb="pick-cancel"]').click(); await wait(60);
+  // move without a drag
+  node('task:tx1').click(); await wait(60);
+  $('[data-tb="nudge"][data-dx="1"]').click(); await until(() => t.tree_items.find((x) => x.item_id === 'tx1').stage_id === 'trAs2');
+  check('▶ moves the item to the next stage and saves it', t.tree_items.find((x) => x.item_id === 'tx1').stage_id === 'trAs2' && node('task:tx1').dataset.stage === 'trAs2');
+  $('[data-tb="nudge"][data-dx="-1"]').click(); await until(() => t.tree_items.find((x) => x.item_id === 'tx1').stage_id === 'trAs1');
+  $('[data-tb="deselect"]').click(); await wait(60);
+  // done: what it unlocked; the stage clears
+  $('[data-tb-node="task:t9"] [data-tb="done"]').click(); await until(() => has('[data-tb-flash]', 'unlocked'));
+  check('done says what it unlocked, on the tree and on the item', has('[data-tb-flash]', 'unlocked', 'pick a trailer size') && node('task:tx2').classList.contains('tb-next') && node('task:tx2').classList.contains('tb-just-open'), text('[data-tb-flash]'));
+  $('[data-tb-node="goal:gx2"] [data-tb="done"]').click(); await until(() => has('[data-tb-flash]', 'stage cleared'));
+  check('the last item of a stage done: the stage is cleared and says so', has('[data-tb-flash]', 'stage cleared', 'plan') && has('[data-tb-stage="trAs1"]', 'cleared') && $('[data-tb-stage="trAs1"]').classList.contains('cleared'), text('[data-tb-flash]'));
+  // take an item off: archived, and its links stay
+  node('task:tx1').click(); await wait(60);
+  $('[data-tb="take-off"]').click(); await until(() => !node('task:tx1'));
+  check('Take off this tree archives the placement and keeps the link', !!t.tree_items.find((x) => x.item_id === 'tx1').archived_at && t.task_waits.some((x) => x.task_id === 'tx2' && x.waits_for === 'tx1') && has('#toast', 'off this tree', 'undo'));
+  // the database's side of the rules (the mock stands in for the triggers)
+  const { sb } = await import('/js/state.js');
+  const twice = await sb.from('tree_items').insert({ tree_id: 'trA', stage_id: 'trAs2', item_kind: 'task', item_id: 'tx2', row: 9 }).select();
+  const wrong = await sb.from('tree_items').insert({ tree_id: 'trA', stage_id: 'trBs1', item_kind: 'task', item_id: 't1', row: 0 }).select();
+  const gone = await sb.from('trees').delete().eq('id', 'trA');
+  const full = await sb.from('tree_stages').update({ archived_at: new Date().toISOString() }).eq('id', 'trAs2').select();
+  check('the data refuses an item twice on one tree, a stage of another tree, a delete, and putting away a stage with items', !!twice.error && !!wrong.error && !!gone.error && !!full.error && t.trees.some((x) => x.id === 'trA'), [twice, wrong, gone, full].map((x) => (x.error ? 'refused' : 'allowed')).join(' '));
+  // a new tree, drawn from a project
+  await go('#horizons/tree'); await wait(100);
+  $('.view-head [data-tb="new-tree"]').click(); await until(() => $('.tb-new'));
+  $('.tb-new [data-from="project"]').click(); await wait(60);
+  $('.tb-new [data-src="p2"]').click(); await wait(60);
+  check('New tree from a project: named after it, and says what it will draw before anything is made', $('.tb-new [name=name]').value === 'End of Life Planning' && has('[data-tb-preview]', 'draws', 'nothing in your library changes') && t.trees.length === 2);
+  $('form.tb-new').requestSubmit(); await until(() => /^#horizons\/tree\/(?!all|review)/.test(location.hash) && $('.tb-node'));
+  const made = t.trees.find((x) => x.name === 'End of Life Planning');
+  check('it opens drawn, with its stages and items saved', !!made && location.hash === `#horizons/tree/${made.id}` && $$('.tb-node').length === t.tree_items.filter((x) => x.tree_id === made.id).length && $$('.tb-node').length > 0 && $$('.tb-head').length >= 3);
+  // a proposal stays a proposal until accepted; the whole tree is unchanged
+  await go('#horizons/tree/trB'); await until(() => $('.tb-edge.dash'));
+  check('a proposed link is dashed on its tree and locks nothing', $$('.tb-edge.dash').length === 1 && has('.tb-counts', '1 proposed link'));
+  await go('#horizons/tree/all'); await wait(200);
+  check('the whole tree is still one drawing, one press from the list', has('#view h1', 'the whole tree') && $$('[data-tt-canvas] .tt-node').length > 5 && has('.back', 'trees'), text('#view h1'));
+  document.activeElement.blur();
 }
 
 // Tech tree, linking: two browsers side by side (folder › project › card › step), search that keeps its
@@ -1271,7 +1386,7 @@ async function treeLinker(check) {
   const toastBtn = (re) => $$('#toast button').find((b) => re.test(b.textContent));
   const press = (side, key) => $(`#sheet [data-tl-q="${side}"]`).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 
-  await (async () => { location.hash = '#horizons/tree'; await wait(200); })();
+  await (async () => { location.hash = '#horizons/tree/all'; await wait(200); })();
   $('[data-tt="link"]').click(); await until(() => $('#sheet').open);
   check('+ Link opens two browsers side by side, wide', $('#sheet').classList.contains('wide') && $$('#sheet .tl-pane').length === 2 && !!$('#sheet [data-tl-q="node"]') && !!$('#sheet [data-tl-q="req"]') && go().disabled && out().includes('pick what gets unlocked'));
   check('both sides show the library under its folders', $$('#sheet [data-tl-list="node"] .tl-head').some((h) => /clients|click|personal|work/i.test(h.innerText) || h.innerText.trim().length > 0) && labels('node').some((x) => x.includes('real estate feeder')) && labels('req').some((x) => x.includes('re title feeder')) && $$('#sheet [data-tl-list="req"] .tl-head').some((h) => /no folder/i.test(h.innerText)));
@@ -1317,7 +1432,7 @@ async function treeLinker(check) {
   await until(() => !!t.tasks.find((x) => x.id === 'lc1').completed_at && has('#toast', 'unlocked'));
   check('finishing the card says what it unlocked and offers to start it', has('#toast', 'unlocked', 're title feeder (phase 2)') && !!toastBtn(/^start it$/i), text('#toast'));
   toastBtn(/^start it$/i).click(); await until(() => t.projects.find((x) => x.id === 'lp2').status === 'active');
-  await go2('#horizons/tree');
+  await go2('#horizons/tree/all');
   check('Start it: the project is active and open on the tree; the card shows as done', $('[data-tt-node="project:lp2"]').classList.contains('tt-open') && $('[data-tt-node="task:lc1"]').classList.contains('tt-achieved'));
 
   // From a node: "+ Requires…" opens the linker with the left side chosen; a new milestone is made in place.
@@ -1366,7 +1481,7 @@ async function treeReview(check) {
   const nav = async (hash) => { location.hash = hash; await wait(200); };
 
   // A destination nothing leads to is not "open": it has no path, and asks to be mapped.
-  await nav('#horizons/tree');
+  await nav('#horizons/tree/all');
   check('a destination with no path says so, and is never shown as open', node('goal:gA').classList.contains('tt-unmapped') && !node('goal:gA').classList.contains('tt-open') && has('[data-tt-node="goal:gA"]', 'no path yet', 'map it') && has('.tt-dest', 'astronaut', 'no path yet') && has('.tt-counts', '1 with no path yet'));
   $('[data-tt-node="goal:gA"] [data-tt="map"]').click(); await until(() => $('#sheet').open && !!$('#sheet [data-tl-q="req"]'));
   check('Map it opens the linker with the destination chosen', $$('#sheet [data-tl-list="node"] .tl-row.on').some((r) => /Astronaut/.test(r.innerText)));
@@ -1394,7 +1509,7 @@ async function treeReview(check) {
   const homes = goal('Significant physical assets (homes)'); const ms = goal('Farm 1 paid for'); const card = t.tasks.find((x) => x.title === 'Map the path to astronaut');
   check('Submit makes the new goals and the card, and reuses Astronaut', homes.kind === 'destination' && ms.kind === 'milestone' && card && card.project_id === 'rg' && !card.in_inbox && t.goals.filter((g) => g.title === 'Astronaut').length === 1 && t.tasks.find((x) => x.id === 'rc0').title === 'Yearly: check my tech tree');
   check('and links them', t.tree_links.filter((l) => !l.archived_at).length === 6 && t.tree_links.some((l) => l.node_id === homes.id && l.requires_id === ms.id) && t.tree_links.some((l) => l.node_id === ms.id && l.requires_id === 'rF') && t.tree_links.some((l) => l.node_id === 'gA' && l.requires_id === card.id));
-  await nav('#horizons/tree');
+  await nav('#horizons/tree/all');
   check('the tree shows them: Astronaut now has a path, through the card', node('goal:gA').classList.contains('tt-locked') && has('[data-tt-node="goal:gA"]', 'needs map the path') && !!node(`task:${card.id}`) && !!node(`goal:${homes.id}`) && has('.tt-counts', '2 achieved') && !has('.tt-counts', 'no path yet'));
   await nav('#full/sT'); await until(() => !!$('[data-fr="undo"]') && !$('[data-fr="undo"]').disabled);
   $('[data-fr="undo"]').click();
@@ -1403,7 +1518,7 @@ async function treeReview(check) {
   app.fr = null;
 
   // The review: three questions.
-  await nav('#horizons/tree');
+  await nav('#horizons/tree/all');
   check('the tree page links to its review', !!$('a[href="#horizons/tree/review"]'));
   await nav('#horizons/tree/review');
   await until(() => has(undefined, 'moving'));
@@ -1434,14 +1549,14 @@ async function treeReview(check) {
   for (let b = 0; b < 6; b++) for (let i = 0; i < 9; i++) { P(`big${b}_${i}`, `Branch ${b} step ${i}`); if (i) L(['project', `big${b}_${i}`], ['project', `big${b}_${i - 1}`]); }
   for (let i = 0; i < 9; i++) { P(`pp${i}`, `Proposed ${i}`); L(['project', `pp${i}`], ['project', `big0_${i % 9}`], { state: 'proposed', proposed_by: 'agent', why: 'Because.' }); }
   await loadAll();
-  await nav('#horizons/tree');
+  await nav('#horizons/tree/all');
   check('a big tree opens on its branches, not on one drawing', !$('[data-tt-canvas]') && has(undefined, 'branches ·', 'open a branch to see it drawn') && $$('.tt-branch').length >= 6 && has('.tt-branch', 'items', 'open', 'next:'));
   check('many proposals are grouped by branch, each accepted as one', $$('.tt-prop-group').length >= 1 && !!$('[data-tt="accept-group"]') && has('.tt-prop-group summary', 'proposed link'));
   const br = $$('.tt-branch').find((a) => /Branch 3/.test(a.innerText)); br.click(); await until(() => !!$('[data-tt-canvas]'));
   check('a branch opens drawn, only its own items', $$('.tt-canvas .tt-node').length === 9 && $$('.tt-canvas .tt-node').every((x) => /Branch 3/.test(x.innerText)) && $$('.tt-lines > path').length === 8 && has('.back', 'the whole tree'));
   const t0 = performance.now(); (await import('/js/router.js')).render(); const ms1 = performance.now() - t0;
   check('drawing a branch of a big tree is quick', ms1 < 150, `${Math.round(ms1)} ms`);
-  await nav('#horizons/tree');
+  await nav('#horizons/tree/all');
   $('[data-tt="accept-group"]').click();
   await until(() => t.tree_links.filter((l) => !l.archived_at && l.state === 'proposed').length === 0, 5000);
   check('Accept this branch: all of its links at once', t.tree_links.filter((l) => String(l.node_id).startsWith('pp') && l.state === 'accepted' && !l.archived_at).length === 9 && !$('.tt-props'));

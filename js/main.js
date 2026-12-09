@@ -67,6 +67,7 @@ import { sweepAction, sweepSubmit, sweepKey } from './views/sweep.js';
 import { somedayAction, somedaySubmit, somedayCount } from './views/someday.js';
 import { horizonsAction, horizonsInput, horizonsChange } from './views/horizons.js';
 import { treeAction } from './views/tree.js';
+import { boardAction, boardKey } from './views/tree-canvas.js';
 import { nowAction } from './views/now.js';
 import { planAction, planSubmit, planInput, planChange } from './views/plan.js';
 
@@ -207,6 +208,7 @@ const CLICKS = [
   ['[data-sweep]', (el, e) => { e.stopPropagation(); sweepAction(el); }],
   ['[data-someday]', (el, e) => { e.stopPropagation(); somedayAction(el); }],
   ['[data-tt]', (el, e) => { e.stopPropagation(); treeAction(el); }],
+  ['[data-tb]', (el, e) => { e.stopPropagation(); boardAction(el, e); }], // after [data-tt]: a "Start it" inside an item on a tree is still the tree's
   ['[data-hz]', (el, e) => { e.stopPropagation(); horizonsAction(el); }],
   ['[data-plan]', (el, e) => { e.stopPropagation(); planAction(el); }],
   ['[data-ck]', (el, e) => { e.stopPropagation(); checklistAction(el); }],
@@ -344,7 +346,7 @@ window.addEventListener('hashchange', render);
 // The Inbox box and a project's own box read their line with captureLine (js/capture-line.js), as the sweep's does.
 
 document.addEventListener('keydown', (e) => {
-  if (clarifyKey(e) || sweepKey(e) || (!$('#sheet').open && (settleKey(e) || fullReviewKey(e) || sixKey(e)))) return;
+  if (clarifyKey(e) || sweepKey(e) || (!$('#sheet').open && (settleKey(e) || fullReviewKey(e) || sixKey(e) || boardKey(e)))) return;
   if (!e.metaKey && !e.ctrlKey && !$('#sheet').open && !typing() && location.hash.startsWith('#review') && ['j', 'k', 'm'].includes(e.key)) {
     const btn = e.key === 'm' ? $('[data-mark-reviewed]') : $$review(e.key === 'j' ? 1 : 0);
     if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }

@@ -5,6 +5,11 @@
 // Inspect or reset state from the console: window.__mock.tables, window.__mock.reset().
 (function () {
   const uid = 'u1';
+  // Trying things by hand: the mock keeps its tables in this browser (localStorage), so a reload finds them as
+  // they were left. __mock.reset() (the smoke suites) goes back to the plain seed and stops saving, so a suite
+  // never reads or leaves saved state; __mock.startOver() forgets what was saved and reloads.
+  const STORE = 'todo.mock.v1';
+  const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
   let n = 0;
   const id = () => `m${++n}`;
   const now = () => new Date().toISOString();
@@ -64,14 +69,71 @@
         { id: 'pl2', user_id: uid, name: 'Office', address: '200 Travis St', lat: 29.8000, lng: -95.3700, google_place_id: null, radius_m: 152, notes: '', archived_at: null, created_at: at(-9), updated_at: at(-9) },
         { id: 'pl3', user_id: uid, name: 'Old storage unit', address: '', lat: 29.9, lng: -95.5, google_place_id: null, radius_m: 402, notes: '', archived_at: at(-2), created_at: at(-30), updated_at: at(-2) },
       ],
-      daily_ticks: [], tree_links: [], task_waits: [], events: [], perspectives: [], imports: [], settle_ops: [], review_sessions: [], review_items: [], slipbox_notes: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], task_contacts: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], api_tokens: [], pairing_codes: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], email_senders: [{ id: 'e1', user_id: uid, email: 'robert@douglasmining.com', created_at: at(-10) }],
+      daily_ticks: [], tree_links: [], trees: [], tree_stages: [], tree_items: [], task_waits: [], events: [], perspectives: [], imports: [], settle_ops: [], review_sessions: [], review_items: [], slipbox_notes: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], task_contacts: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], api_tokens: [], pairing_codes: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], email_senders: [{ id: 'e1', user_id: uid, email: 'robert@douglasmining.com', created_at: at(-10) }],
     };
   }
 
   let tables;
   let R = null; // js/repeat.js, for mirroring the repeat trigger
   import('/js/repeat.js').then((m) => { R = m; });
-  const reset = () => { n = 0; tables = seed(); tables.projects.forEach(reviewSchedule); window.__mock.tables = tables; };
+  let keeping = false; // true while the tables are being tried by hand (saved to this browser)
+  const reset = () => { n = 0; keeping = false; tables = seed(); tables.projects.forEach(reviewSchedule); window.__mock.tables = tables; };
+  let saveT = null;
+  const saveNow = () => { saveT = null; if (!keeping || tables.tasks.length > 2000) return; try { localStorage.setItem(STORE, JSON.stringify({ n, tables })); } catch { /* full or private: this session only */ } };
+  const touch = () => { if (keeping && !saveT) saveT = setTimeout(saveNow, 150); };
+  window.addEventListener('pagehide', () => { if (saveT) { clearTimeout(saveT); saveNow(); } });
+  function restore() {
+    try { const kept = JSON.parse(stored(STORE) || 'null'); if (!kept || !kept.tables || !kept.tables.trees) return false; n = kept.n || 0; tables = kept.tables; Object.keys(seed()).forEach((k) => { if (!tables[k]) tables[k] = []; }); window.__mock.tables = tables; return true; } catch { return false; }
+  }
+  // Two believable trees with stages, on top of the plain seed: a driveway trailer (cards that wait on cards, a
+  // card that needs a milestone, a project on hold behind a card) and a business tree with a cleared first
+  // stage and a link Claude proposed. The suites start from the plain seed and add what they need.
+  function demoTrees() {
+    const stamp = (days, hour) => ({ created_at: at(days, hour), updated_at: at(days, hour) });
+    const T = (o) => ({ ...DEFAULTS.tasks(), user_id: uid, in_inbox: false, sort: 0, ...stamp(-14), ...o });
+    const G = (o) => ({ ...DEFAULTS.goals(), user_id: uid, ...stamp(-30), ...o });
+    const P = (o) => ({ ...DEFAULTS.projects(), user_id: uid, sort: tables.projects.length, ...stamp(-30), ...o });
+    tables.projects.push(P({ id: 'px1', name: 'Gravel pad for the trailer', folder_id: 'f2', status: 'on_hold' }), P({ id: 'px2', name: 'Hire a second plumber', folder_id: 'f1' }));
+    tables.projects.forEach(reviewSchedule);
+    tables.tasks.push(
+      T({ id: 'tx1', project_id: 'p3', title: 'Check HOA rules for trailers', completed_at: at(-3, 15), sort: 1 }),
+      T({ id: 'tx2', project_id: 'p3', title: 'Pick a trailer size', sort: 2 }),
+      T({ id: 'tx3', project_id: 'p3', title: 'Get three quotes', sort: 3 }),
+      T({ id: 'tx4', project_id: 'p3', title: 'Order the trailer', sort: 4 }),
+      T({ id: 'tx5', project_id: 'px1', title: 'Mark out the pad', sort: 0 }),
+      T({ id: 'tx6', project_id: 'px1', title: 'Order gravel', sort: 1 }),
+      T({ id: 'tx7', project_id: 'p1', title: 'Register the business', completed_at: at(-20, 11), sort: 5 }),
+    );
+    tables.goals.push(
+      G({ id: 'gx1', title: 'Trailer parked at home', kind: 'destination', sort: 0 }),
+      G({ id: 'gx2', title: 'Budget agreed: under $4,000', kind: 'milestone', sort: 1 }),
+      G({ id: 'gx3', title: 'Ten paying customers', kind: 'destination', sort: 2 }),
+      G({ id: 'gx4', title: 'First pilot customer signed', kind: 'milestone', sort: 3 }),
+      G({ id: 'gx5', title: 'Pricing sheet agreed', kind: 'milestone', status: 'achieved', achieved_at: at(-12, 16), sort: 4 }),
+    );
+    const W = (task_id, waits_for) => tables.task_waits.push({ id: id(), user_id: uid, task_id, waits_for, created_at: at(-10) });
+    W('tx2', 't9'); W('tx3', 'tx2'); W('tx4', 'tx3'); W('t2', 't3');
+    const L = (node, req, o = {}) => tables.tree_links.push({ ...DEFAULTS.tree_links(), id: id(), user_id: uid, node_kind: node[0], node_id: node[1], requires_kind: req[0], requires_id: req[1], ...stamp(-10), ...o });
+    L(['task', 'tx4'], ['goal', 'gx2']); L(['project', 'px1'], ['task', 'tx4']); L(['goal', 'gx1'], ['project', 'px1']);
+    L(['task', 't3'], ['goal', 'gx5']); L(['goal', 'gx4'], ['task', 't2']); L(['goal', 'gx4'], ['task', 't1']);
+    L(['project', 'p5'], ['goal', 'gx4']); L(['project', 'px2'], ['goal', 'gx4']); L(['goal', 'gx3'], ['project', 'p5']);
+    L(['goal', 'gx3'], ['project', 'px2'], { state: 'proposed', proposed_by: 'agent', why: 'Your notes say one plumber can’t serve ten customers.' });
+    const tree = (tid, name, sort, stages, cells) => {
+      tables.trees.push({ ...DEFAULTS.trees(), id: tid, user_id: uid, name, sort, ...stamp(-9) });
+      stages.forEach((s, i) => tables.tree_stages.push({ ...DEFAULTS.tree_stages(), id: `${tid}s${i + 1}`, user_id: uid, tree_id: tid, name: s, sort: i, ...stamp(-9) }));
+      cells.forEach(([stage, row, kind, item]) => tables.tree_items.push({ ...DEFAULTS.tree_items(), id: id(), user_id: uid, tree_id: tid, stage_id: `${tid}s${stage}`, item_kind: kind, item_id: item, row, ...stamp(-9) }));
+    };
+    tree('trA', 'Driveway trailer', 0, ['Plan', 'Buy', 'Build', 'Parked'], [
+      [1, 0, 'task', 't9'], [1, 1, 'task', 'tx1'], [1, 2, 'goal', 'gx2'],
+      [2, 0, 'task', 'tx2'], [2, 1, 'task', 'tx3'], [2, 2, 'task', 'tx4'],
+      [3, 2, 'project', 'px1'], [4, 2, 'goal', 'gx1'],
+    ]);
+    tree('trB', 'Click Plumbing: ten customers', 1, ['Foundations', 'Pilot', 'Launch', 'Grow', 'There'], [
+      [1, 0, 'task', 'tx7'], [1, 1, 'goal', 'gx5'],
+      [2, 0, 'task', 'c1'], [2, 1, 'task', 't3'], [2, 2, 'task', 't2'], [2, 3, 'task', 't1'],
+      [3, 2, 'goal', 'gx4'], [4, 1, 'project', 'p5'], [4, 3, 'project', 'px2'], [5, 2, 'goal', 'gx3'],
+    ]);
+  }
 
   // ----- mirrored database rules -----
   const isOpen = (t) => !t.completed_at && !t.dropped_at;
@@ -183,7 +245,10 @@
   function linkGuard(r, id0) {
     if (r.archived_at) return null;
     const owned = (kind, id) => (kind === 'goal' ? tables.goals : kind === 'project' ? tables.projects : kind === 'task' ? tables.tasks : []).some((x) => x.id === id && x.user_id === r.user_id);
-    if (r.node_kind === 'task') return 'new row for relation "tree_links" violates check constraint "tree_links_node_kind_check"';
+    // A card can be the locked one (not in the database yet): only behind a goal or a project, since a card
+    // waits for a card through task_waits, and never behind the project it is in.
+    if (r.node_kind === 'task' && r.requires_id && r.requires_kind === 'task') return 'A card waits for a card through “Waits for”, not a tree link.';
+    if (r.node_kind === 'task' && r.requires_kind === 'project' && tables.tasks.some((t) => t.id === r.node_id && t.project_id === r.requires_id)) return 'A card can’t wait for the project it is in: the project is done when its cards are.';
     if (!owned(r.node_kind, r.node_id)) return 'That goal or project isn’t yours.';
     if (!r.requires_id) return r.state === 'proposed' && String(r.requires_title || '').trim() ? null : 'new row for relation "tree_links" violates check constraint';
     if (!owned(r.requires_kind, r.requires_id)) return 'That goal or project isn’t yours.';
@@ -191,8 +256,47 @@
     if (r.requires_kind === 'task' && r.node_kind === 'project' && tables.tasks.some((t) => t.id === r.requires_id && t.project_id === r.node_id)) return 'A project can’t require a card inside itself: on hold, it would hide the card that opens it.';
     const livel = tables.tree_links.filter((l) => !l.archived_at && l.requires_id && l.id !== id0);
     if (livel.some((l) => l.node_kind === r.node_kind && l.node_id === r.node_id && l.requires_kind === r.requires_kind && l.requires_id === r.requires_id)) return 'duplicate key value violates unique constraint "tree_links_once"';
-    const seen = new Set(); const stack = [`${r.requires_kind}:${r.requires_id}`];
-    while (stack.length) { const k = stack.pop(); if (k === `${r.node_kind}:${r.node_id}`) return 'That would make a loop: it already rests on this one.'; if (seen.has(k)) continue; seen.add(k); livel.filter((l) => `${l.node_kind}:${l.node_id}` === k).forEach((l) => stack.push(`${l.requires_kind}:${l.requires_id}`)); if (k.startsWith('task:')) { const t = tables.tasks.find((x) => x.id === k.slice(5)); if (t && t.project_id) stack.push(`project:${t.project_id}`); } }
+    return restsOn(`${r.requires_kind}:${r.requires_id}`, `${r.node_kind}:${r.node_id}`, id0) ? 'That would make a loop: it already rests on this one.' : null;
+  }
+  // Does `from` rest on `target`? One walk over both kinds of "comes first": tree links and "Waits for"
+  // (a card also rests on its project), so a loop can't be made half in one table and half in the other.
+  function restsOn(from, target, skipLink) {
+    const livel = tables.tree_links.filter((l) => !l.archived_at && l.requires_id && l.id !== skipLink);
+    const seen = new Set(); const stack = [from];
+    while (stack.length) {
+      const k = stack.pop();
+      if (k === target) return true;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      livel.filter((l) => `${l.node_kind}:${l.node_id}` === k).forEach((l) => stack.push(`${l.requires_kind}:${l.requires_id}`));
+      if (k.startsWith('task:')) {
+        const t = tables.tasks.find((x) => x.id === k.slice(5));
+        if (t && t.project_id) stack.push(`project:${t.project_id}`);
+        tables.task_waits.filter((w) => w.task_id === k.slice(5)).forEach((w) => stack.push(`task:${w.waits_for}`));
+      }
+    }
+    return false;
+  }
+  // Trees with stages (not in the database yet: these are the rules its triggers would keep).
+  function treeGuardRow(r) { return String(r.name || '').trim() ? (['none', 'stages'].includes(r.gate) ? null : 'A tree’s gate is none or stages.') : 'A tree needs a name.'; }
+  function stageGuard(r, before) {
+    if (!String(r.name || '').trim()) return 'A stage needs a name.';
+    if (!tables.trees.some((x) => x.id === r.tree_id && x.user_id === r.user_id)) return 'That tree isn’t yours.';
+    if (before && before.tree_id !== r.tree_id) return 'A stage stays in its tree.';
+    if (r.archived_at && !(before && before.archived_at) && tables.tree_items.some((x) => x.stage_id === r.id && !x.archived_at)) return 'Move its items to another stage first.';
+    return null;
+  }
+  function treeItemGuard(r, before) {
+    if (before && (before.tree_id !== r.tree_id || before.item_kind !== r.item_kind || before.item_id !== r.item_id)) return 'A place on a tree stays with its item and its tree.';
+    if (r.archived_at) return null; // taking an item off a tree is always allowed
+    const stage = tables.tree_stages.find((x) => x.id === r.stage_id && x.user_id === r.user_id);
+    if (!stage || stage.tree_id !== r.tree_id) return 'That stage isn’t in this tree.';
+    if (stage.archived_at) return 'That stage was put away.';
+    const list = r.item_kind === 'goal' ? tables.goals : r.item_kind === 'project' ? tables.projects : r.item_kind === 'task' ? tables.tasks : null;
+    if (!list) return 'new row for relation "tree_items" violates check constraint "tree_items_item_kind_check"';
+    if (!list.some((x) => x.id === r.item_id && x.user_id === r.user_id)) return 'That item isn’t yours.';
+    if (tables.tree_items.some((x) => x.id !== r.id && !x.archived_at && x.tree_id === r.tree_id && x.item_kind === r.item_kind && x.item_id === r.item_id)) return 'duplicate key value violates unique constraint "tree_items_once"';
+    if (!(Number.isInteger(r.row) && r.row >= 0)) return 'new row for relation "tree_items" violates check constraint "tree_items_row_check"';
     return null;
   }
   // Mirrors task_contacts_guard and task_contacts_first_ask (migration 20261116000001): both ends are the
@@ -290,6 +394,7 @@
     if (w.task_id === w.waits_for) return 'A card can’t wait for itself.';
     const seen = new Set(); const stack = [w.waits_for];
     while (stack.length) { const c = stack.pop(); if (c === w.task_id) return 'That would make a loop: those cards would wait for each other.'; if (seen.has(c)) continue; seen.add(c); tables.task_waits.filter((x) => x.task_id === c).forEach((x) => stack.push(x.waits_for)); }
+    if (tables.tree_links.some((l) => !l.archived_at && l.requires_id) && restsOn(`task:${w.waits_for}`, `task:${w.task_id}`)) return 'That would make a loop: it already rests on this one.'; // through the tech tree's links
     const up = (id) => { const out = []; let cur = (byTask(id) || {}).parent_id; while (cur) { out.push(cur); cur = (byTask(cur) || {}).parent_id; } return out; };
     if (up(w.task_id).includes(w.waits_for) || up(w.waits_for).includes(w.task_id)) return 'A card can’t wait for one of its own steps, or for the card it’s a step of.';
     return null;
@@ -321,6 +426,9 @@
     checklist_runs: () => ({ started_at: new Date().toISOString(), finished_at: null, ticked: [], total: 0, notes: {} }),
     areas: () => ({ standards: '', review_every_days: 30, last_reviewed_at: null, sort: 0, archived_at: null }),
     tree_links: () => ({ requires_kind: null, requires_id: null, requires_title: null, state: 'accepted', proposed_by: 'user', why: '', archived_at: null }),
+    trees: () => ({ gate: 'none', from_kind: null, from_id: null, archived_at: null }),
+    tree_stages: () => ({ archived_at: null }),
+    tree_items: () => ({ row: 0, archived_at: null }),
     goals: () => ({ kind: 'goal', why: '', area_id: null, target_date: null, status: 'active', achieved_at: null, review_every_days: 30, last_reviewed_at: null, sort: 0 }),
     weekly_reviews: () => ({ started_at: new Date().toISOString(), completed_at: null, abandoned_at: null, steps: {}, stats: {} }),
     project_templates: () => ({ icon: '📋', folder_id: null, schedule: null, next_run_at: null, last_run_at: null, sort: 0, archived_at: null }),
@@ -333,7 +441,7 @@
     reference_items: () => ({ body: '', topic: '', secret_value: null, project_id: null, archived_at: null }),
     attachments: () => ({ task_id: null, project_id: null, reference_id: null, size: 0, mime: 'application/octet-stream', archived_at: null }),
   };
-  const NO_DELETE = { pairing_codes: 'pairing_codes are archived, not deleted.', tree_links: 'links are archived, not deleted.', daily_ticks: 'ticks are kept.', daily_reviews: 'daily reviews are kept.', checklists: 'checklists are archived, not deleted.', checklist_runs: 'runs are kept.', areas: 'areas are archived, not deleted.', goals: 'goals are achieved or dropped, not deleted.', weekly_reviews: 'reviews are kept.', people: 'people are archived, not deleted.', people_groups: 'groups are archived, not deleted.', task_contacts: 'contacts are kept, not deleted.', reference_items: 'reference items are archived, not deleted.', calendars: 'calendars are archived, not deleted.', events: 'events are archived, not deleted.', project_templates: 'templates are archived, not deleted.', imports: 'imports are kept.', perspectives: 'perspectives are archived, not deleted.', attachments: 'attachments are archived, not deleted.', places: 'places are archived, not deleted.', tasks: 'tasks are archived, not deleted.', projects: 'projects are archived, not deleted.', folders: 'folders are archived, not deleted.' };
+  const NO_DELETE = { pairing_codes: 'pairing_codes are archived, not deleted.', tree_links: 'links are archived, not deleted.', trees: 'trees are put away, not deleted.', tree_stages: 'stages are put away, not deleted.', tree_items: 'a place on a tree is archived, not deleted.', daily_ticks: 'ticks are kept.', daily_reviews: 'daily reviews are kept.', checklists: 'checklists are archived, not deleted.', checklist_runs: 'runs are kept.', areas: 'areas are archived, not deleted.', goals: 'goals are achieved or dropped, not deleted.', weekly_reviews: 'reviews are kept.', people: 'people are archived, not deleted.', people_groups: 'groups are archived, not deleted.', task_contacts: 'contacts are kept, not deleted.', reference_items: 'reference items are archived, not deleted.', calendars: 'calendars are archived, not deleted.', events: 'events are archived, not deleted.', project_templates: 'templates are archived, not deleted.', imports: 'imports are kept.', perspectives: 'perspectives are archived, not deleted.', attachments: 'attachments are archived, not deleted.', places: 'places are archived, not deleted.', tasks: 'tasks are archived, not deleted.', projects: 'projects are archived, not deleted.', folders: 'folders are archived, not deleted.' };
 
   // ----- PostgREST-ish filter parsing for .or() strings -----
   function splitTop(s) {
@@ -378,6 +486,9 @@
         if (table === 'task_waits') { for (const r of add) { const err = waitsGuard(r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'daily_ticks') { for (const r of add) { const err = tickGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'tree_links') { for (const r of add) { const err = linkGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'trees') { for (const r of add) { const err = treeGuardRow(r); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'tree_stages') { for (const r of add) { const err = stageGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'tree_items') { for (const r of add) { const err = treeItemGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'task_contacts') { for (const r of add) { const err = contactGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'goals') { for (const r of add) { if (!['goal', 'milestone', 'destination'].includes(r.kind)) return { data: null, error: { message: 'new row for relation "goals" violates check constraint' } }; } }
         rows.push(...add);
@@ -391,6 +502,9 @@
         }
         if (table === 'daily_ticks') { for (const r of hit) { const err = tickGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'tree_links') { for (const r of hit) { const err = linkGuard({ ...r, ...st.payload }, r.id); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'trees') { for (const r of hit) { const err = treeGuardRow({ ...r, ...st.payload }); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'tree_stages') { for (const r of hit) { const err = stageGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
+        if (table === 'tree_items') { for (const r of hit) { const err = treeItemGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'task_contacts') { for (const r of hit) { const err = contactGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
         hit.forEach((r) => {
           const before = { ...r };
@@ -437,14 +551,17 @@
       in(k, vs) { st.filters.push((r) => vs.includes(r[k])); return b; },
       or(expr) { const parts = splitTop(expr).map(cond); st.filters.push((r) => parts.some((f) => f(r))); return b; },
       // window.__mockDelay (ms) imitates a slow network, to see what the app shows while a write is on its way.
-      then(res, rej) { const out = exec(); return (window.__mockDelay ? new Promise((r) => setTimeout(() => r(out), window.__mockDelay)) : Promise.resolve(out)).then(res, rej); },
+      then(res, rej) { const out = exec(); if (st.op !== 'select') touch(); return (window.__mockDelay ? new Promise((r) => setTimeout(() => r(out), window.__mockDelay)) : Promise.resolve(out)).then(res, rej); },
     };
     return b;
   }
 
   const user = { id: uid, email: 'test@localhost' };
-  window.__mock = { reset, get tables() { return tables; }, set tables(v) { tables = v; } };
-  reset();
+  window.__mock = { reset, get tables() { return tables; }, set tables(v) { tables = v; },
+    demoTrees: () => { demoTrees(); }, // the trees fixture, on top of whatever the tables hold
+    startOver() { keeping = false; try { localStorage.removeItem(STORE); } catch { /* ignore */ } location.reload(); } };
+  if (!restore()) { reset(); demoTrees(); }
+  keeping = true; saveNow();
   window.supabase = {
     createClient: () => ({
       from: builder,
@@ -465,6 +582,7 @@
       },
       // Database functions the app calls.
       async rpc(name, args) {
+        touch();
         if (name === 'repeat_skip') {
           const t = tables.tasks.find((x) => x.id === args.task_id);
           if (!t || !t.repeat_rule || !R) return { data: null, error: { message: 'Not a repeating action you own.' } };

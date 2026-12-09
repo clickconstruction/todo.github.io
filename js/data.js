@@ -75,7 +75,17 @@ export async function loadAll() {
   const linked = [...new Set(events.map((e) => e.task_id).filter((id) => id && !byId(tasks, id)))];
   db.eventTasks = linked.length ? await run(sb.from('tasks').select('*').in('id', linked.slice(0, 1000))) : [];
   // Cards the tech tree requires that were finished a while ago: fetched so the tree can show them as done.
-  const cards = [...new Set(treeLinks.filter((l) => l.requires_kind === 'task' && l.requires_id && !byId(tasks, l.requires_id)).map((l) => l.requires_id))];
+  // So are cards that a link locks, and cards placed on a tree with stages. Those three tables are read
+  // softly: a database that doesn't have them yet (they are not migrated) simply has no trees.
+  const soft = async (q) => { try { const { data } = await q; return data || []; } catch { return []; } };
+  const [trees, treeStages, treeItems] = await Promise.all([
+    soft(sb.from('trees').select('*').is('archived_at', null).order('sort')),
+    soft(sb.from('tree_stages').select('*').is('archived_at', null).order('sort')),
+    soft(sb.from('tree_items').select('*').is('archived_at', null)),
+  ]);
+  Object.assign(db, { trees, treeStages, treeItems });
+  const cards = [...new Set([...treeLinks.filter((l) => l.requires_kind === 'task' && l.requires_id).map((l) => l.requires_id), ...treeLinks.filter((l) => l.node_kind === 'task').map((l) => l.node_id),
+    ...treeItems.filter((x) => x.item_kind === 'task').map((x) => x.item_id)].filter((id) => !byId(tasks, id)))];
   db.treeTasks = cards.length ? await run(sb.from('tasks').select('*').in('id', cards.slice(0, 1000))) : [];
   await loadSettings();
 }
@@ -168,7 +178,7 @@ export async function setCompleted(task, done) {
   const project = task.project_id && byId(db.projects, task.project_id);
   const projectWasOpen = project && ['active', 'on_hold'].includes(project.status);
   const blockedBefore = done ? new Set(waitersOf(task).filter((w) => !isAvailable(w)).map((w) => w.id)) : new Set();
-  const unlocks = done ? unlockedBy(task.id) : []; // on the tech tree: what this card opens
+  let unlocks = done ? unlockedBy(task.id) : []; // on the tech tree: what this card opens
   const [row] = await run(sb.from('tasks').update({ completed_at }).eq('id', task.id).select());
   task = syncRow('tasks', task, row);
   const next = repeating ? (await pullNewSince(since)).tasks.find((t) => t.title === task.title && !t.completed_at) : null;
@@ -184,6 +194,7 @@ export async function setCompleted(task, done) {
   const elephant = finished[finished.length - 1];
   const freed = waitersOf(task).filter((w) => blockedBefore.has(w.id) && isAvailable(w));
   const freedMsg = freed.length ? ` · now available: ${freed.length === 1 ? `“${freed[0].title}”` : `${freed.length} cards`}` : '';
+  unlocks = unlocks.filter((x) => !(x.kind === 'task' && freed.some((w) => w.id === x.id))); // a card freed by "Waits for" is named once
   const treeMsg = unlocks.length ? ` · unlocked: ${unlocks.slice(0, 2).map((x) => `“${x.title}”`).join(', ')}${unlocks.length > 2 ? ` +${unlocks.length - 2}` : ''}` : '';
   const toStart = unlocks.filter((x) => x.kind === 'project' && x.held).map((x) => x.id);
   const msg = (elephant ? `🎉 Last step done · “${elephant.title}” is complete` : projectDone ? `Completed · “${project.name}” is done too` : next ? `Completed · next one ${nextAt ? fmtNext(nextAt) : 'is ready'}` : 'Completed') + freedMsg + treeMsg;
