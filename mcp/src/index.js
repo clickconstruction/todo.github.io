@@ -950,7 +950,8 @@ const cardWaitsOf = (data) => {
 };
 export const parkedOf = (data) => {
   const hold = P.makeOnHold(data); const wait = P.makeWaiting(data); const cards = cardWaitsOf(data);
-  return (t) => hold(t) || wait(t) || cards(t) || !!t.daily || (data.buckets ? data.buckets.has(t.id) : !!t.steps_single);
+  const locked = data.treeLocked || null; // the cards a tree link locks (rpc/tree_locked_ids; treeLocked in js/availability.js)
+  return (t) => hold(t) || wait(t) || cards(t) || (locked ? locked.has(t.id) : false) || !!t.daily || (data.buckets ? data.buckets.has(t.id) : !!t.steps_single);
 };
 async function holdFor(api, tasks) {
   const [tags, taskTags, projectTags, people, taskWaits] = await Promise.all([

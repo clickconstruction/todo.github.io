@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 const TOKEN = 'tt_' + 'a'.repeat(32);
 const HASH = createHash('sha256').update(TOKEN).digest('hex');
 const UID = '11111111-1111-1111-1111-111111111111';
-const db = { tasks: [], tags: [], task_tags: [], projects: [], folders: [], api_tokens: [{ id: 't1', user_id: UID, token_hash: HASH, scope: 'full' }], email_senders: [{ id: 'e1', user_id: UID, email: 'robert@douglasmining.com' }], project_tags: [], places: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], perspectives: [], imports: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], review_sessions: [], review_items: [], slipbox_notes: [], task_waits: [], events: [], daily_ticks: [], tree_links: [], task_contacts: [] };
+const db = { trees: [], tree_stages: [], tree_items: [], tasks: [], tags: [], task_tags: [], projects: [], folders: [],api_tokens: [{ id: 't1', user_id: UID, token_hash: HASH, scope: 'full' }], email_senders: [{ id: 'e1', user_id: UID, email: 'robert@douglasmining.com' }], project_tags: [], places: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], perspectives: [], imports: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], review_sessions: [], review_items: [], slipbox_notes: [], task_waits: [], events: [], daily_ticks: [], tree_links: [], task_contacts: [] };
 let n = 0; const id = () => `00000000-0000-0000-0000-${String(++n).padStart(12, '0')}`;
 // Tiny PostgREST imitation: eq/is/in filters, POST/PATCH/DELETE.
 const pushed = []; // requests to push services
@@ -120,7 +120,10 @@ globalThis.fetch = async (url, init = {}) => {
   if (String(url).includes('/rest/v1/rpc/available_task_ids')) { // mirror: the JS rules (matched the SQL on the real library)
     const b = JSON.parse(init.body);
     const open = db.tasks.filter((t) => t.user_id === UID && !t.completed_at && !t.dropped_at);
-    const parked = parkedOf({ tasks: open, tags: db.tags, taskTags: db.task_tags, projectTags: db.project_tags, people: db.people.filter((p) => !p.archived_at), taskWaits: db.task_waits });
+    // mirror of tree_locked_ids (migration 20261118000001): a card behind a goal or project that isn't done yet
+    const notDone = (l) => { const r = (l.requires_kind === 'goal' ? db.goals : l.requires_kind === 'project' ? db.projects : []).find((x) => x.id === l.requires_id && x.user_id === UID); return !!r && !['achieved', 'completed', 'dropped'].includes(r.status); };
+    const treeLocked = new Set(db.tree_links.filter((l) => l.user_id === UID && !l.archived_at && l.state === 'accepted' && l.node_kind === 'task' && l.requires_id && notDone(l)).map((l) => l.node_id));
+    const parked = parkedOf({ tasks: open, tags: db.tags, taskTags: db.task_tags, projectTags: db.project_tags, people: db.people.filter((p) => !p.archived_at), taskWaits: db.task_waits, treeLocked });
     const { available } = availabilityOf(open, db.projects, b.as_of || new Date().toISOString(), parked);
     let ids = open.filter(available).map((t) => t.id);
     if (b.only_ids) ids = ids.filter((x) => b.only_ids.includes(x));
@@ -253,7 +256,7 @@ assert(init.body.result.protocolVersion === '2025-06-18' && init.body.result.cap
 assert((await worker.fetch(new Request('https://mcp.todotooling.com/mcp', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }), env, ctx)).status === 202, 'notification -> 202');
 const list = await call('tools/list');
 const TOOL_NAMES = list.body.result.tools.map((x) => x.name);
-assert(list.body.result.tools.length === 83 && list.body.result.tools.every(t => t.inputSchema && !t.run), 'tools/list: 83 tools, no internals leaked');
+assert(list.body.result.tools.length === 84 && list.body.result.tools.every(t => t.inputSchema && !t.run), 'tools/list: 84 tools, no internals leaked');
 const cap = await tool('capture', { title: 'Call GVEC about utilities' });
 assert(cap.in_inbox && cap.title === 'Call GVEC about utilities', 'capture lands in inbox');
 assert((await tool('list_inbox', {})).count === 1, 'list_inbox shows it');
@@ -1907,6 +1910,72 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
     const some = await tool('tech_tree', { node: p2.id });
     assert(some.nodes.some((x) => x.id === p2.id) && some.nodes.length < (await tool('tech_tree', {})).nodes.length, 'get node: just that branch');
     db.tasks = db.tasks.filter((t) => !['trA', 'trB', 'trC'].includes(t.id));
+  }
+  { // a card locked on the tree, and trees with stages
+    const titles = (x) => x.items.map((t) => t.title);
+    const tp = await mk('Stage Trailer'); const tq = await mk('Stage Gravel pad');
+    const c1 = await tool('capture', { title: 'Stage measure driveway', project: tp.id });
+    const c2 = await tool('capture', { title: 'Stage order the trailer', project: tp.id });
+    const c3 = await tool('capture', { title: 'Stage pour the pad', project: tq.id });
+    const ms = await tool('save_goal', { title: 'Stage budget agreed', kind: 'milestone' });
+    const lock = await tool('tech_tree', { action: 'link', locked_card: c2.id, requires: ms.id });
+    const lrow = db.tree_links.find((l) => l.node_kind === 'task' && !l.archived_at);
+    assert(lock.cards_locked[0].card === 'Stage order the trailer' && lock.cards_locked[0].until === 'Stage budget agreed' && lrow.node_id === c2.id && lrow.requires_kind === 'goal' && lrow.user_id === UID, 'link locked_card: a card can be locked behind a milestone');
+    const av1 = titles(await tool('list_tasks', { project: tp.id, available_only: true }));
+    assert(av1.includes('Stage measure driveway') && !av1.includes('Stage order the trailer'), `a card locked on the tree leaves the available list (${av1})`);
+    assert(await refuse({ action: 'link', locked_card: c2.id, requires: tp.id }, /project it is in/) && await refuse({ action: 'link', locked_card: c2.id, card: c1.id }, /waits_for/) && await refuse({ action: 'link', node: ms.id, card: c2.id }, /loop/), 'locked_card: its own project, another card and a loop are refused in words');
+    const seen = (await tool('tech_tree', {})).nodes.find((x) => x.id === c2.id);
+    assert(seen && seen.kind === 'card' && seen.state === 'locked' && seen.needs.includes('Stage budget agreed'), 'get: the locked card is on the tree, with what it needs');
+    await tool('tech_tree', { action: 'link', node: tq.id, card: c2.id });
+
+    const made = await tool('trees', { action: 'create', from_project: tp.id });
+    const T = db.trees.find((x) => x.id === made.created.id);
+    assert(made.created.name === 'Stage Trailer' && made.created.items >= 3 && T.from_kind === 'project' && T.from_id === tp.id && T.user_id === UID && db.tree_stages.filter((s) => s.tree_id === T.id).length >= 3, `trees create from a project: its cards and what they rest on come along (${JSON.stringify(made.created)})`);
+    const got = await tool('trees', { action: 'get', tree: 'stage trailer' });
+    const flat = got.stages.flatMap((s) => s.items.map((i) => ({ ...i, stage: s.name })));
+    const at = (title) => flat.find((i) => i.title === title);
+    assert(at('Stage budget agreed').type === 'milestone' && at('Stage order the trailer').state === 'locked' && at('Stage order the trailer').needs.includes('Stage budget agreed') && got.stages.findIndex((s) => s.name === at('Stage budget agreed').stage) < got.stages.findIndex((s) => s.name === at('Stage order the trailer').stage), 'trees get: what a card needs sits in an earlier stage, and the card says it is locked');
+    assert(got.next.includes('Stage measure driveway') && got.next.includes('Stage budget agreed') && !got.next.includes('Stage order the trailer') && got.of === flat.length && got.done === 0, `trees get: next is what is open now (${got.next})`);
+
+    const blank = await tool('trees', { action: 'create', name: 'Stage blank tree', stages: ['Plan', 'Buy', 'Build'] });
+    assert(blank.created.items === 0 && blank.created.stages.join() === 'Plan,Buy,Build', 'trees create: an empty tree with named stages');
+    const placed = await tool('trees', { action: 'place', tree: blank.created.id, stage: 'Buy', card: c3.id });
+    const placed2 = await tool('trees', { action: 'place', tree: blank.created.id, stage: 2, item: tq.id, row: 0 });
+    const rowsOf = () => db.tree_items.filter((x) => x.tree_id === blank.created.id && !x.archived_at);
+    assert(placed.placed === 'Stage pour the pad' && placed.row === 0 && placed2.placed === 'Stage Gravel pad' && placed2.moved_down === 1 && rowsOf().find((x) => x.item_id === c3.id).row === 1 && rowsOf().find((x) => x.item_id === tq.id).row === 0, 'trees place: a card and a project on a stage; what sat on the row moves down');
+    const moved = await tool('trees', { action: 'place', tree: 'Stage blank tree', stage: 'Build', card: c3.id });
+    assert(moved.moved === 'Stage pour the pad' && rowsOf().length === 2 && rowsOf().find((x) => x.item_id === c3.id).stage_id === db.tree_stages.find((s) => s.tree_id === blank.created.id && s.name === 'Build').id, 'trees place again: the item moves, it is never there twice');
+    const both = await tool('trees', { action: 'place', tree: 'Stage Trailer', stage: 1, card: c3.id });
+    assert(both.placed && db.tree_items.filter((x) => x.item_id === c3.id && !x.archived_at).length === 2, 'the same card can sit on two trees');
+    await tool('trees', { action: 'add_stage', tree: 'Stage blank tree', name: 'Parked' });
+    await tool('trees', { action: 'rename_stage', tree: 'Stage blank tree', stage: 'Parked', name: 'Done' });
+    const order = await tool('trees', { action: 'move_stage', tree: 'Stage blank tree', stage: 'Done', to: 1 });
+    assert(order.stages.join() === 'Done,Plan,Buy,Build' && (await tool('trees', { action: 'get', tree: 'Stage blank tree' })).stages.map((s) => s.name).join() === 'Done,Plan,Buy,Build', 'stages: add, rename and move');
+    const refuseT = async (args, re) => { try { await tool('trees', args); return false; } catch (e) { return re.test(e.message); } };
+    assert(await refuseT({ action: 'put_away_stage', tree: 'Stage blank tree', stage: 'Build' }, /still holds 1 item/) && await refuseT({ action: 'place', tree: 'Stage blank tree', stage: 'Nowhere', card: c3.id }, /No stage/) && await refuseT({ action: 'get', tree: 'No such tree' }, /No tree called/), 'a stage with items is not put away; an unknown stage or tree is said in words');
+    const off = await tool('trees', { action: 'take_off', tree: 'Stage blank tree', card: c3.id });
+    const away = await tool('trees', { action: 'put_away_stage', tree: 'Stage blank tree', stage: 'Build' });
+    assert(off.taken_off === 'Stage pour the pad' && db.tree_items.find((x) => x.tree_id === blank.created.id && x.item_id === c3.id).archived_at && away.stages.join() === 'Done,Plan,Buy' && db.tree_stages.find((s) => s.name === 'Build' && s.tree_id === blank.created.id).archived_at, 'take off and put away archive; nothing is deleted');
+    await tool('trees', { action: 'rename', tree: 'Stage blank tree', name: 'Stage renamed tree' });
+    const list1 = await tool('trees', {});
+    await tool('trees', { action: 'put_away', tree: 'Stage renamed tree' });
+    const list2 = await tool('trees', {});
+    await tool('trees', { action: 'restore', tree: 'Stage renamed tree' });
+    assert(list1.trees.length === 2 && list1.trees.find((x) => x.name === 'Stage renamed tree').items === 1 && list2.trees.length === 1 && (await tool('trees', {})).trees.length === 2 && db.trees.length === 2, 'trees list, rename, put away and restore');
+    db.trees.push({ id: 'their-tree', user_id: 'someone-else', name: 'Theirs', sort: 0, archived_at: null });
+    assert(!(await tool('trees', {})).trees.some((x) => x.name === 'Theirs') && await refuseT({ action: 'get', tree: 'their-tree' }, /No tree called/), 'another user’s trees are not read');
+    const real2 = globalThis.fetch; let n2 = 0; const cost = {};
+    globalThis.fetch = (u, ...x) => { n2 += 1; return real2(u, ...x); };
+    try { for (const [k, args] of [['list', {}], ['get', { action: 'get', tree: 'Stage Trailer' }], ['place', { action: 'place', tree: 'Stage Trailer', stage: 2, card: c3.id }], ['create', { action: 'create', name: 'Stage third', from_goal: ms.id }]]) { n2 = 0; await tool('trees', args); cost[k] = n2; } } finally { globalThis.fetch = real2; }
+    assert(Object.values(cost).every((v) => v <= 16), `trees: a handful of requests a call (${Object.entries(cost).map(([k, v]) => `${k} ${v}`).join(', ')})`);
+
+    db.goals.find((g) => g.id === ms.id).status = 'achieved';
+    const av2 = titles(await tool('list_tasks', { project: tp.id, available_only: true }));
+    assert(av2.includes('Stage order the trailer'), 'the milestone achieved: the card is available again');
+    await tool('tech_tree', { action: 'unlink', locked_card: c2.id, requires: ms.id });
+    assert(lrow.archived_at, 'unlink locked_card: archived');
+    db.trees.length = 0; db.tree_stages.length = 0; db.tree_items.length = 0;
+    [tp, tq].forEach((p) => { db.projects.find((x) => x.id === p.id).status = 'dropped'; });
   }
   [p1, p2, p3, pa, pb].forEach((p) => { db.projects.find((x) => x.id === p.id).status = 'dropped'; });
   db.goals = db.goals.filter((g) => g.id !== dest.id && g.kind !== 'milestone'); db.tree_links.length = 0;
