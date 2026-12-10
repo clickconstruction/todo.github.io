@@ -1111,6 +1111,43 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   assert(db.tasks.find((t) => t.id === tf.id).source_link === null && (await tool('get_task', { id: tf.id })).source_link === undefined, 'update_task source_link null takes it off');
   const sl3 = await tool('update_task', { id: sl.id, title: 'Reply to the supplier today' });
   assert(sl3.source_link === 'localmail://entry/12', 'another edit leaves the link alone');
+  // capture never leaves a card its caller was not told of (Local Mail asks again on every pass, and nothing is
+  // ever deleted). What it would refuse, it refuses before it makes anything…
+  const closedParent = await tool('capture', { title: 'A finished parent' }); await tool('complete_task', { id: closedParent.id });
+  const cap0 = db.tasks.length, capPeople = db.people.length;
+  for (const [why, extra, says] of [
+    ['a due that is not a date', { due: 'next week sometime' }, /Invalid date/],
+    ['a follow-up that is not a date', { waiting_on: 'Nobody Yet', follow_up: 'soon' }, /Invalid date/],
+    ['a blank person to wait on', { waiting_on: '   ' }, /person is required/],
+    ['a blank person to talk to', { agenda_for: ' ' }, /person is required/],
+    ['an energy off the list', { energy: 'huge' }, /energy must be/],
+    ['a schedule that is not a time', { schedule: 'tomorrow at nine' }, /schedule must be/],
+    ['a location alert off the list', { location_alert: 'orbit' }, /location_alert must be/],
+    ['a repeat that is not a rule', { repeat: { unit: 'fortnight' } }, /repeat\.unit/],
+    ['a reminder of no kind', { notifications: [{ kind: 'whenever' }] }, /notification kind/],
+    ['a checklist nobody has', { checklist: 'No such checklist' }, /No checklist called/],
+    ['a parent that is closed', { parent: closedParent.id }, /Parent must be an open task/],
+    ['a parent that is not there', { parent: '00000000-0000-0000-0000-00000000dead' }, /not found/i],
+  ]) {
+    const no = await tool('capture', { title: 'Should not be half-made', tags: ['Never Made Tag'], source_link: 'localmail://entry/40', ...extra }).catch((e) => e);
+    assert(no instanceof Error && says.test(no.message), `capture refuses ${why}`);
+  }
+  assert(db.tasks.length === cap0 && !db.tasks.some((t) => t.title === 'Should not be half-made') && db.people.length === capPeople && !db.tags.some((g) => g.name === 'Never Made Tag'), 'a refused capture makes nothing: no card, no person, no tag');
+  // …and asked again for an entry that has its card (the first answer was lost), it answers that card.
+  const again = await tool('capture', { title: 'Reply to the supplier today', notes: 'Asked twice', source_link: 'localmail://entry/12', due: plusDays(3), tags: ['Never Made Tag'] });
+  assert(again.id === sl.id && again.already_captured === true && db.tasks.length === cap0 && again.due === null && again.notes === 'Open it in Local Mail: localmail://entry/12' && !again.tags.length && !db.tags.some((g) => g.name === 'Never Made Tag'), 'capture again with the same link and title: the card that is there, nothing made or changed');
+  const other = await tool('capture', { title: 'Another mail with that number', source_link: 'localmail://entry/12' });
+  assert(other.id !== sl.id && other.already_captured === undefined && db.tasks.length === cap0 + 1, 'the same link with another title is another card (an entry’s number is unique to one install only)');
+  await tool('complete_task', { id: other.id });
+  const closedAgain = await tool('capture', { title: 'Another mail with that number', source_link: 'localmail://entry/12' });
+  assert(closedAgain.id === other.id && closedAgain.already_captured === true && closedAgain.status === 'completed' && db.tasks.length === cap0 + 1, 'a completed card is still its entry’s card: asked again, it is answered, not made anew');
+  const twice = [await tool('capture', { title: 'Same words, no link' }), await tool('capture', { title: 'Same words, no link' })];
+  assert(twice[0].id !== twice[1].id && db.tasks.length === cap0 + 3, 'without a link, the same title twice is two cards, as before');
+  // What cannot be known before the card exists (a place that can't be looked up) no longer hides the card.
+  const half = await tool('capture', { title: 'Pick up the fittings', place: 'nowhere at all', flagged: true, source_link: 'localmail://entry/41' });
+  assert(!!half.id && /looked up/.test(half.not_set || '') && /update_task/.test(half.next || '') && half.source_link === 'localmail://entry/41' && db.tasks.filter((t) => t.title === 'Pick up the fittings').length === 1, `a card that was made but not finished is answered with not_set, not refused (${half.not_set})`);
+  const halfAgain = await tool('capture', { title: 'Pick up the fittings', place: 'nowhere at all', flagged: true, source_link: 'localmail://entry/41' });
+  assert(halfAgain.id === half.id && halfAgain.already_captured === true && db.tasks.filter((t) => t.title === 'Pick up the fittings').length === 1, 'and asked again, no second card is made');
   await tool('save_horizon', { kind: 'purpose', text: 'Build things that last.\nTreat people fairly.', read: true });
   await tool('save_horizon', { kind: 'vision', text: 'Two crews, no nights on the phone.', year: 2029 });
   const hz = await tool('list_horizons', {});

@@ -450,6 +450,37 @@ function mustUuid(v, field) {
 
 // ---------- dates (user's timezone) ----------
 // Converts YYYY-MM-DD at a wall-clock hour in `tz` to an ISO instant. Full ISO strings pass through.
+// Values update_task refuses, named once so capture can refuse them before it makes a card.
+const ENERGIES = ['low', 'medium', 'high'];
+const LOCATION_ALERTS = ['arrive', 'leave', 'nearby'];
+const NOTIFICATION_KINDS = ['before_due', 'before_planned', 'at_defer', 'at'];
+const SCHEDULE_AT = /^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/;
+const given = (v) => v !== undefined && v !== null && v !== '';
+function checkNotification(n) {
+  if (!n || !NOTIFICATION_KINDS.includes(n.kind)) throw new Error('notification kind must be before_due, before_planned, at_defer or at');
+  if (n.kind === 'at' && (!n.at || isNaN(new Date(n.at)))) throw new Error('an "at" notification needs at (an ISO time)');
+}
+async function checklistFor(api, ref) {
+  const all = await api.q(`checklists?${api.u}&archived_at=is.null&select=id,name`);
+  const hit = all.find((c) => c.id === ref) || all.find((c) => c.name.toLowerCase() === String(ref).toLowerCase());
+  if (!hit) throw new Error(`No checklist called “${ref}”`);
+  return hit;
+}
+// capture makes its card and then sets the rest through update_task. Whatever update_task would refuse is
+// refused here first, while nothing exists: a capture that refused after its insert left a card its caller
+// never heard of, and a caller that asks again (Local Mail does, on every pass) made one more each time.
+// It reads, and makes nothing: no person, tag or place.
+async function checkCaptureFields(api, a) {
+  for (const k of ['due', 'planned', 'defer', 'follow_up']) if (a[k] !== undefined) zonedToIso(a[k], 0, api.tz);
+  if (given(a.energy) && !ENERGIES.includes(a.energy)) throw new Error('energy must be low, medium or high');
+  for (const k of ['waiting_on', 'agenda_for']) if (given(a[k]) && !String(a[k]).trim()) throw new Error('person is required');
+  if (given(a.schedule) && !SCHEDULE_AT.test(String(a.schedule))) throw new Error('schedule must be "YYYY-MM-DDTHH:MM"');
+  if (given(a.location_alert) && !LOCATION_ALERTS.includes(a.location_alert)) throw new Error('location_alert must be arrive, leave, nearby or null');
+  if (a.repeat !== undefined) repeatRule(a.repeat, api.tz, null);
+  if (Array.isArray(a.notifications)) a.notifications.forEach(checkNotification);
+  if (given(a.checklist)) await checklistFor(api, a.checklist);
+  if (given(a.parent)) { const parent = await api.task(a.parent); if (parent.completed_at || parent.dropped_at) throw new Error('Parent must be an open task'); }
+}
 function zonedToIso(value, hour, tz) {
   if (value === null || value === '') return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -793,7 +824,7 @@ class Api {
     const patch = {};
     if (a.place !== undefined) patch.place_id = await this.resolvePlace(a.place);
     if (a.location_alert !== undefined) {
-      if (a.location_alert !== null && !['arrive', 'leave', 'nearby'].includes(a.location_alert)) throw new Error('location_alert must be arrive, leave, nearby or null');
+      if (a.location_alert !== null && !LOCATION_ALERTS.includes(a.location_alert)) throw new Error('location_alert must be arrive, leave, nearby or null');
       patch.location_trigger = a.location_alert || null;
     }
     if (a.location_radius_m !== undefined) patch.location_radius_m = a.location_radius_m === null ? null : Math.min(80467, Math.max(25, Math.round(Number(a.location_radius_m))));
@@ -812,12 +843,9 @@ class Api {
 
   async setNotifications(col, id, list) {
     const rows = list.map((n) => {
-      if (!['before_due', 'before_planned', 'at_defer', 'at'].includes(n.kind)) throw new Error('notification kind must be before_due, before_planned, at_defer or at');
+      checkNotification(n);
       const row = { user_id: this.userId, [col]: id, kind: n.kind, offset_minutes: Math.min(525600, Math.max(0, Math.round(Number(n.minutes) || 0))), at: null }; // every row the same keys: one insert
-      if (n.kind === 'at') {
-        if (!n.at || isNaN(new Date(n.at))) throw new Error('an "at" notification needs at (an ISO time)');
-        row.at = new Date(n.at).toISOString();
-      }
+      if (n.kind === 'at') row.at = new Date(n.at).toISOString();
       return row;
     });
     // Keep unchanged reminders (so one that already fired isn't re-sent); remove and add the rest.
@@ -1072,7 +1100,7 @@ const TEMPLATE_BODY_DOC = 'body = {name (may contain «Blank» words), notes, ki
 const TOOLS = [
   {
     name: 'capture',
-    description: 'Add a new item. With just a title it lands in the Inbox to clarify later; you can also set project, tags, parent (make it a step of a task), flag, due/defer dates and notes in the same call (it then skips the Inbox). To split a task into several steps at once, use break_down.',
+    description: 'Add a new item. With just a title it lands in the Inbox to clarify later; you can also set project, tags, parent (make it a step of a task), flag, due/defer dates and notes in the same call (it then skips the Inbox). To split a task into several steps at once, use break_down. A value that is refused makes no card. Asked again with a source_link and title a card already has, it answers that card (already_captured) and makes nothing. If the card was made but something could not be set, it answers the card with not_set: finish with update_task, never capture again.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1120,6 +1148,14 @@ const TOOLS = [
       if (rest.gain) { body.gain = String(rest.gain).trim().slice(0, 500); body.gain_by = rest.gain_suggested ? 'agent' : null; }
       if (rest.gain_cost) body.gain_cost = String(rest.gain_cost).trim().slice(0, 500);
       if (rest.source_link !== undefined) body.source_link = cleanSourceLink(rest.source_link); // refused before anything is made
+      await checkCaptureFields(api, rest); // and so is the rest
+      if (body.source_link) {
+        // One card for an entry. Asked again for the same link and title (the first answer was lost on its way,
+        // or the caller never took it in), answer the card that is there, in whatever state, as it stands now.
+        // The title is part of the match because an entry's number is only unique to one install of its app.
+        const [have] = await api.q(`tasks?${api.u}&source_link=eq.${encodeURIComponent(body.source_link)}&title=eq.${encodeURIComponent(body.title)}&order=created_at.asc&limit=1&select=*`);
+        if (have) return { already_captured: true, note: 'A card with this source_link and title was already there, so nothing was made or changed. This is that card as it stands now.', ...(await api.shape([have]))[0] };
+      }
       if (rest.project) {
         body.project_id = await api.resolveLiveProject(rest.project);
         const sib = await api.q(`tasks?${api.u}&project_id=eq.${body.project_id}&parent_id=is.null&select=sort&order=sort.desc&limit=1`);
@@ -1133,7 +1169,15 @@ const TOOLS = [
         const fits = placeFor(row, { projects, goals, areas });
         return { ...(await api.shape([row]))[0], ...(fits.length ? { fits: fits.map((f) => ({ project: f.project.name, project_id: f.project.id, via: f.via === 'project' ? undefined : `${f.via}: ${f.viaName}`, matched: f.word })), next: 'Offer to move it to the project that fits (update_task project), or leave it in the Inbox.' } : {}) };
       }
-      return TOOLS.find((t) => t.name === 'update_task').run(api, { id: row.id, ...fields });
+      try {
+        return await TOOLS.find((t) => t.name === 'update_task').run(api, { id: row.id, ...fields });
+      } catch (e) {
+        // The card exists. Refusing now would hide it from a caller who then asks again: answer it, and say what is missing.
+        const said = `The card was made, but not everything asked for was set: ${e.message}`;
+        let made;
+        try { [made] = await api.shape([await api.task(row.id)]); } catch { throw new Error(`${said} Its id is ${row.id}: finish it with update_task, do not capture it again.`); }
+        return { not_set: e.message, next: 'The card was made, but not everything asked for was set. Finish it with update_task on this id; do not capture it again.', ...made };
+      }
     },
   },
   {
@@ -1537,7 +1581,7 @@ const TOOLS = [
       if (a.schedule !== undefined) {
         if (a.schedule === null || a.schedule === '') Object.assign(patch, { scheduled_at: null, scheduled_minutes: null });
         else {
-          const m = String(a.schedule).match(/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/);
+          const m = String(a.schedule).match(SCHEDULE_AT);
           if (!m) throw new Error('schedule must be "YYYY-MM-DDTHH:MM"');
           const at = zonedToIso(m[1], Number(m[2]) + Number(m[3]) / 60, api.tz);
           Object.assign(patch, { scheduled_at: at, planned_at: at, scheduled_minutes: Math.min(720, Math.max(5, Math.round(Number(a.schedule_minutes || task.scheduled_minutes || task.estimate_minutes || 30)))) });
@@ -1545,9 +1589,9 @@ const TOOLS = [
       } else if (a.schedule_minutes !== undefined && task.scheduled_at) patch.scheduled_minutes = Math.min(720, Math.max(5, Math.round(Number(a.schedule_minutes))));
       if (a.checklist !== undefined) {
         if (a.checklist === null || a.checklist === '') patch.checklist_id = null;
-        else { const all = await api.q(`checklists?${api.u}&archived_at=is.null&select=id,name`); const hit = all.find((c) => c.id === a.checklist) || all.find((c) => c.name.toLowerCase() === String(a.checklist).toLowerCase()); if (!hit) throw new Error(`No checklist called “${a.checklist}”`); patch.checklist_id = hit.id; }
+        else patch.checklist_id = (await checklistFor(api, a.checklist)).id;
       }
-      if (a.energy !== undefined) { if (a.energy !== null && !['low', 'medium', 'high'].includes(a.energy)) throw new Error('energy must be low, medium or high'); patch.energy = a.energy; }
+      if (a.energy !== undefined) { if (a.energy !== null && !ENERGIES.includes(a.energy)) throw new Error('energy must be low, medium or high'); patch.energy = a.energy; }
       if (a.mac_folder !== undefined) patch.folder_path = String(a.mac_folder || '').trim().slice(0, 500) || null;
       if (a.source_link !== undefined) patch.source_link = cleanSourceLink(a.source_link);
       if (a.waiting_on !== undefined) {
