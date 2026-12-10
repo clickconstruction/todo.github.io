@@ -38,6 +38,7 @@ import { matrixTools } from './matrix.js';
 import { settingsTools } from './settings.js';
 import { treeTools } from './tree.js';
 import { eventOf, ownEventOf, icsCalendar } from '../../js/schedule.js';
+import { cleanSourceLink } from '../../js/source-link.js';
 
 const SERVER_INFO = { name: 'todotooling', version: '0.1.0' };
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -685,6 +686,7 @@ class Api {
       estimate_minutes: t.estimate_minutes ?? undefined,
       energy: t.energy || undefined,
       mac_folder: t.folder_path || undefined,
+      source_link: t.source_link || undefined,
       waiting_on: t.waiting_on ? ((people.find((p) => p.id === t.waiting_on) || {}).name || 'someone') : undefined,
       delegated: t.waiting_on ? localDate(t.delegated_at, this.tz) : undefined,
       follow_up: t.waiting_on ? localDate(t.follow_up_at, this.tz) : undefined,
@@ -1107,6 +1109,7 @@ const TOOLS = [
         schedule: { type: 'string', description: 'Time block "YYYY-MM-DDTHH:MM" (user\'s time zone)' },
         schedule_minutes: { type: 'integer' },
         checklist: { type: 'string', description: 'Checklist name or id to attach' },
+        source_link: { type: 'string', description: 'A link back to the entry this card came from in another app on the user\'s Mac; the app draws it as a button ("Open in Local Mail"). Only an app on the list: localmail://entry/<number>. Anything else is refused' },
       },
       required: ['title'],
     },
@@ -1116,6 +1119,7 @@ const TOOLS = [
       const body = { user_id: api.userId, title: String(title).trim(), notes, source: 'mcp' };
       if (rest.gain) { body.gain = String(rest.gain).trim().slice(0, 500); body.gain_by = rest.gain_suggested ? 'agent' : null; }
       if (rest.gain_cost) body.gain_cost = String(rest.gain_cost).trim().slice(0, 500);
+      if (rest.source_link !== undefined) body.source_link = cleanSourceLink(rest.source_link); // refused before anything is made
       if (rest.project) {
         body.project_id = await api.resolveLiveProject(rest.project);
         const sib = await api.q(`tasks?${api.u}&project_id=eq.${body.project_id}&parent_id=is.null&select=sort&order=sort.desc&limit=1`);
@@ -1467,6 +1471,7 @@ const TOOLS = [
         add_tags: { type: 'array', items: { type: 'string' }, description: 'Tags to add, keeping existing ones' },
         remove_tags: { type: 'array', items: { type: 'string' }, description: 'Tags to remove' },
         mac_folder: { type: ['string', 'null'], description: 'A folder on the user\'s Mac for its files (support material), e.g. "~/_SYNC/MAGA/_Todo/Bookmarks cleanup"; the app\'s 📂 button opens it. null to clear' },
+        source_link: { type: ['string', 'null'], description: 'A link back to the entry this card came from in another app on the user\'s Mac; the app draws it as a button ("Open in Local Mail"). Only an app on the list: localmail://entry/<number>. Anything else is refused. null to take it off' },
         flagged: { type: 'boolean' },
         planned: { type: ['string', 'null'], description: 'YYYY-MM-DD when the user intends to work on it (9am local), or null. Prefer this over due for intentions.' },
         due: { type: ['string', 'null'], description: 'YYYY-MM-DD hard deadline only (due 5pm local), or null' },
@@ -1544,6 +1549,7 @@ const TOOLS = [
       }
       if (a.energy !== undefined) { if (a.energy !== null && !['low', 'medium', 'high'].includes(a.energy)) throw new Error('energy must be low, medium or high'); patch.energy = a.energy; }
       if (a.mac_folder !== undefined) patch.folder_path = String(a.mac_folder || '').trim().slice(0, 500) || null;
+      if (a.source_link !== undefined) patch.source_link = cleanSourceLink(a.source_link);
       if (a.waiting_on !== undefined) {
         patch.waiting_on = a.waiting_on === null || a.waiting_on === '' ? null : (await api.resolvePerson(a.waiting_on, { create: true })).id;
         if (patch.waiting_on && patch.waiting_on !== task.waiting_on) { patch.delegated_at = new Date().toISOString(); if (a.follow_up === undefined && !task.follow_up_at) a.follow_up = localDate(new Date(Date.now() + 7 * 86400000).toISOString(), api.tz); }

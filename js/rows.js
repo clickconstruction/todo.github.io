@@ -9,7 +9,7 @@ import { distanceM, fmtDistance } from './geo.js';
 import { app } from './state.js';
 import { waitingPerson, agendaPerson, followUpDue, ENERGY_ICON, returnedFromTickler, isTickled } from './gtd.js';
 import { progress, nextStep, ancestors, rootOf, depthOf, heightOf, MAX_DEPTH } from './tree.js';
-import { folderButton } from './folders.js';
+import { folderButton, sourceButton } from './folders.js';
 import { isDaily, isTicked, describeDaily, summary } from './dailies.js';
 import { firstUrl } from './slipbox.js';
 
@@ -59,6 +59,8 @@ export function taskRow(t, { showProject = true, markNext = null, reorder = fals
   const bells = isOpen(t) ? db.notifications.filter((n) => n.task_id === t.id && !n.sent_at).length : 0;
   const clips = db.attachments.filter((a) => a.task_id === t.id && !a.archived_at).length;
   if (t.folder_path && isOpen(t)) meta.push(folderButton(t.folder_path, { label: ic('📂', ''), cls: 'meta-folder' }));
+  const src = t.source_link && isOpen(t) && sourceButton(t.source_link, { label: ic('✉️', ''), cls: 'meta-source' }); // '' off a Mac
+  if (src) meta.push(src);
   if (clips) meta.push(`<span class="meta-clip" title="${clips} attachment${clips === 1 ? '' : 's'}">${ic('📎', '')}${clips > 1 ? clips : ''}</span>`);
   if (bells) meta.push(`<span class="meta-bell" title="${bells} notification${bells === 1 ? '' : 's'}">${ic('🔔', '')}</span>`);
   const dly = isDaily(t);

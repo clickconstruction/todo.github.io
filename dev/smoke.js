@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -459,6 +459,68 @@ async function folders(check) {
   await go('#project/foP');
   check('project: saved, and 📂 on the project page', t.projects.find((x) => x.id === 'foP').folder_path === '~/_SYNC/github/sort-tooling' && !!$('.view-head a[data-open-folder]'));
   document.removeEventListener('click', stop, true);
+}
+
+// Source links: a card that came from another app on this Mac (Local Mail) carries a link back to its entry
+// (tasks.source_link), drawn as "Open in Local Mail" on the row, in the editor and on the Process Inbox card.
+// Only on a Mac, and only a link on the list: nothing else a card carries becomes an href.
+async function sourceLink(check) {
+  const { db } = await import('/js/state.js');
+  const R = await import('/js/source-link.js');
+  const until = async (fn, ms = 3000) => { for (let i = 0; i < ms / 50 && !fn(); i++) await wait(50); return fn(); };
+  const refused = (v) => { try { R.cleanSourceLink(v); return false; } catch (e) { return /source_link must be a link from an app on the list/.test(e.message); } };
+  const bad = ['javascript:alert(1)', 'https://example.com/entry/12', 'shortcuts://run-shortcut?name=x', 'localmail:entry/12', 'localmail://', 'LOCALMAIL://entry/12', 'localmail://entry/1 2', 'localmail://entry/12?x=<script>', 'localmail://entry/12#"onclick', 'localmail://entry/12\njavascript:alert(1)', `localmail://${'9'.repeat(201)}`, 'constructor://entry/12', '__proto__://x'];
+  const hit = R.readSourceLink('localmail://entry/12');
+  check('rules: a Local Mail link is read, with the app’s name', !!hit && hit.app === 'Local Mail' && hit.scheme === 'localmail' && hit.link === 'localmail://entry/12');
+  check('rules: a script, a web page, another app, a query, a space and a second line are not links', bad.every((v) => R.readSourceLink(v) === null) && [null, undefined, 12, {}].every((v) => R.readSourceLink(v) === null), bad.filter((v) => R.readSourceLink(v)).join(' | '));
+  check('rules: a write trims, clears with null or nothing, and refuses the rest', R.cleanSourceLink(' localmail://entry/7 ') === 'localmail://entry/7' && R.cleanSourceLink(null) === null && R.cleanSourceLink('') === null && bad.every(refused), bad.filter((v) => !refused(v)).join(' | '));
+  // The pane's own browser may be anything: say which computer this is, then put it back.
+  const as = (ua, touch) => { Object.defineProperty(navigator, 'userAgent', { get: () => ua, configurable: true }); Object.defineProperty(navigator, 'maxTouchPoints', { get: () => touch, configurable: true }); };
+  const asItWas = () => { Reflect.deleteProperty(navigator, 'userAgent'); Reflect.deleteProperty(navigator, 'maxTouchPoints'); };
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+  const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+  const stop = (e) => { if (e.target.closest && e.target.closest('[data-open-source]')) e.preventDefault(); }; // no navigation to localmail:// during the test
+  document.addEventListener('click', stop, true);
+  try {
+    as(MAC, 0);
+    const t = T(); const now = new Date().toISOString();
+    const base = { ...t.tasks[0], notes: '', project_id: null, parent_id: null, in_inbox: false, completed_at: null, dropped_at: null, folder_path: null, suggestion: null, created_at: now, updated_at: now };
+    t.tasks.push({ ...base, id: 'sl1', title: 'Answer the supplier quote', notes: 'Open it in Local Mail: localmail://entry/12', source_link: 'localmail://entry/12' });
+    t.tasks.push({ ...base, id: 'sl2', title: 'Answer the supplier invoice', source_link: 'javascript:alert(1)' });
+    t.tasks.push({ ...base, id: 'sl3', title: 'Answer the supplier letter', source_link: 'https://example.com/entry/12' });
+    t.tasks.push({ ...base, id: 'sl4', title: 'Answer the supplier call', source_link: null });
+    await (await import('/js/data.js')).loadAll();
+    if ($('#sheet').open) $('#sheet').close();
+    const find = async () => { await go('#inbox'); await go('#search'); const si = $('#search-input'); if (si) { si.value = 'answer supplier'; si.dispatchEvent(new Event('input', { bubbles: true })); await wait(150); } };
+    await find();
+    const links = $$('.row a[data-open-source]');
+    check('list rows: ✉️ on the card from Local Mail, and on no other', $$('.row').length >= 4 && links.length === 1 && links[0].getAttribute('href') === 'localmail://entry/12' && /Local Mail/.test(links[0].title), `${$$('.row').length} rows, ${links.length} links`);
+    check('a link that is not on the list is never drawn as one', !$$('a[href^="javascript:"]').length && !$$('.row a[href^="https://example.com"]').length);
+    if (links[0]) { links[0].click(); await wait(80); check('clicking ✉️ on a row doesn’t open the editor', !$('#sheet').open); }
+    const { openEditor } = await import('/js/editors/task.js');
+    openEditor(db.tasks.find((x) => x.id === 'sl1')); await wait(80);
+    const btn = $('#sheet .source-row a[data-open-source]');
+    check('task editor: Open in Local Mail, with the entry’s link', !!btn && btn.getAttribute('href') === 'localmail://entry/12' && /open in local mail/i.test(btn.textContent));
+    const ti = $('#sheet [name=title]'); ti.value = 'Answer the supplier quote today'; ti.dispatchEvent(new Event('input', { bubbles: true }));
+    $('#sheet form').requestSubmit(); await until(() => t.tasks.find((x) => x.id === 'sl1').title === 'Answer the supplier quote today');
+    check('saving the editor leaves the link alone', t.tasks.find((x) => x.id === 'sl1').title === 'Answer the supplier quote today' && t.tasks.find((x) => x.id === 'sl1').source_link === 'localmail://entry/12');
+    if ($('#sheet').open) $('#sheet').close();
+    openEditor(db.tasks.find((x) => x.id === 'sl2')); await wait(80);
+    check('task editor: no button for a card without a link on the list', $('#sheet').open && !$('#sheet a[data-open-source]') && !$('#sheet .source-row'));
+    if ($('#sheet').open) $('#sheet').close();
+    // Off the Mac there is no Local Mail to open: no button anywhere.
+    as(PHONE, 5);
+    await find();
+    check('on a phone: the rows have no ✉️', $$('.row').length >= 4 && !$$('a[data-open-source]').length);
+    openEditor(db.tasks.find((x) => x.id === 'sl1')); await wait(80);
+    check('on a phone: the editor has no button', $('#sheet').open && !$('#sheet a[data-open-source]'));
+    if ($('#sheet').open) $('#sheet').close();
+  } finally {
+    asItWas();
+    document.removeEventListener('click', stop, true);
+    if ($('#sheet').open) $('#sheet').close();
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  }
 }
 
 // Matrix: available actions in the four boxes, sorted from due dates, flags and goals; ★ corrects;

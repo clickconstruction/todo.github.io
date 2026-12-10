@@ -21,7 +21,7 @@ import { openBreakdown } from './breakdown.js';
 import { section, prop, propInline, wireProps } from './props.js';
 import { ENERGY, ENERGY_ICON, livePeople, contactLogHtml } from '../gtd.js';
 import { checklistFieldHtml, wireChecklistField } from '../views/checklists.js';
-import { folderFieldHtml } from '../folders.js';
+import { folderFieldHtml, sourceButton } from '../folders.js';
 import { openSchedule, addToGoogle, addToApple, scheduledLabel } from './schedule.js';
 import { openDelegate, openTickle, openContact } from './gtd.js';
 import { gainFieldHtml, wireGainField, offerPlacement } from './gainField.js';
@@ -60,6 +60,7 @@ function taskFieldsHtml(t, task, { inspector = false } = {}) {
     ${task && isOpen(task) && onHoldTagFor(task) ? `<p class="hold-note">⏸ Not available: tag <a href="#tag/${onHoldTagFor(task).id}">“${esc(tagLabel(onHoldTagFor(task)))}”</a> is on hold.</p>` : ''}
     ${task ? `<div class="ct-log" data-contact-log="${task.id}" ${contactLogHtml(task) ? '' : 'hidden'}>${contactLogHtml(task)}</div>` : ''}
     <label class="notes-field"><span class="sr-only">Notes</span><textarea name="notes" placeholder="Notes" rows="2">${esc(t.notes)}</textarea></label>
+    ${sourceButton(t.source_link) ? `<p class="source-row">${sourceButton(t.source_link)}</p>` : ''}
     ${stepsFieldHtml(task)}
     ${checklistFieldHtml(task)}
     ${section('organize', 'Organize', `

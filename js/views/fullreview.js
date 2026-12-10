@@ -19,7 +19,7 @@ import { tagPickerHtml, wireTagPicker } from '../editors/tagPicker.js';
 import { gainFieldHtml, wireGainField } from '../editors/gainField.js';
 import { openSearch, closeSearch } from '../select-search.js';
 import { buildQueue, priorityReason, proposalText } from '../review.js';
-import { folderButton, shortPath } from '../folders.js';
+import { folderButton, shortPath, sourceButton } from '../folders.js';
 
 const F = () => (app.fr ||= { id: null, session: null, items: [], byId: new Map(), peek: null, loading: false });
 
@@ -473,6 +473,7 @@ function taskCard(it) {
     ${isDaily(t) ? row(isWeekly(t) ? 'Every week' : isMonthly(t) ? 'Every month' : isQuarterly(t) ? 'Every quarter' : isYearly(t) ? 'Every year' : 'Every day', 'daily', `${esc(describeDaily(t.daily))}${dailySummary(t) ? ` <span class="hint">${esc(dailySummary(t))}</span>` : ''}`) : t.repeat_rule ? row('Repeats', 'repeat', esc(describe(t.repeat_rule))) : ''}
     ${t.flagged ? row('Flag', 'flagged', '<span class="chip flagged-chip">⚑ Flagged</span>') : ''}
     ${t.folder_path ? row('Folder', 'folder', `<span class="fr-folder">${esc(shortPath(t.folder_path))}</span>${folderButton(t.folder_path)}`) : ''}
+    ${sourceButton(t.source_link) ? row('From', 'source', sourceButton(t.source_link)) : ''}
     ${stepsRow(t, row)}
     <details class="fr-notes" open><summary>Notes</summary><p class="fr-editable" ${editableAttrs('notes')}>${t.notes ? mark(it, 'notes', linkify(t.notes)) : '<span class="hint">none · click to write some</span>'}</p></details>
     ${it.note ? `<p class="fr-claude"><b>Claude:</b> ${esc(it.note)}</p>` : ''}

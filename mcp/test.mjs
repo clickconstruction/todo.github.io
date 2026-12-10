@@ -1093,6 +1093,24 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   assert(tf2.mac_folder === '~/_SYNC/MAGA/_Todo/Bookmarks cleanup', 'update_task mac_folder (trimmed)');
   await tool('update_task', { id: tf.id, mac_folder: null });
   assert(db.tasks.find((t) => t.id === tf.id).folder_path === null, 'update_task mac_folder null clears it');
+  // Source links: a card made by another app on the user's Mac (Local Mail) carries a link back to its entry.
+  const sl = await tool('capture', { title: 'Reply to the supplier', notes: 'Open it in Local Mail: localmail://entry/12', source_link: 'localmail://entry/12' });
+  assert(sl.source_link === 'localmail://entry/12' && db.tasks.find((t) => t.id === sl.id).source_link === 'localmail://entry/12' && db.tasks.find((t) => t.id === sl.id).in_inbox !== false, 'capture source_link: kept, and the card still lands in the Inbox');
+  assert((await tool('get_task', { id: sl.id })).source_link === 'localmail://entry/12' && (await tool('list_inbox', {})).items.find((x) => x.id === sl.id).source_link === 'localmail://entry/12', 'get_task and list_inbox return it (the snapshot carries the column)');
+  const slCount = db.tasks.length;
+  for (const bad of ['javascript:alert(1)', 'https://example.com/entry/12', 'shortcuts://run-shortcut?name=x', 'localmail://entry/12?x=<script>', 'localmail://entry/1 2', 'LOCALMAIL://entry/12', 'localmail://']) {
+    const no = await tool('capture', { title: 'Should not be made', source_link: bad }).catch((e) => e);
+    assert(no instanceof Error && /source_link must be a link from an app on the list/.test(no.message), `capture refuses source_link ${bad}`);
+    const no2 = await tool('update_task', { id: tf.id, source_link: bad }).catch((e) => e);
+    assert(no2 instanceof Error && /source_link/.test(no2.message), `update_task refuses source_link ${bad}`);
+  }
+  assert(db.tasks.length === slCount && !db.tasks.some((t) => t.title === 'Should not be made') && !db.tasks.find((t) => t.id === tf.id).source_link, 'a refused link makes no card and changes none');
+  const sl2 = await tool('update_task', { id: tf.id, source_link: ' localmail://entry/7 ' });
+  assert(sl2.source_link === 'localmail://entry/7', 'update_task source_link (trimmed)');
+  await tool('update_task', { id: tf.id, source_link: null });
+  assert(db.tasks.find((t) => t.id === tf.id).source_link === null && (await tool('get_task', { id: tf.id })).source_link === undefined, 'update_task source_link null takes it off');
+  const sl3 = await tool('update_task', { id: sl.id, title: 'Reply to the supplier today' });
+  assert(sl3.source_link === 'localmail://entry/12', 'another edit leaves the link alone');
   await tool('save_horizon', { kind: 'purpose', text: 'Build things that last.\nTreat people fairly.', read: true });
   await tool('save_horizon', { kind: 'vision', text: 'Two crews, no nights on the phone.', year: 2029 });
   const hz = await tool('list_horizons', {});

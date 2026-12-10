@@ -18,6 +18,7 @@ import { openDelegate, openTickle } from '../editors/gtd.js';
 import { openReview } from './weekly.js';
 import { isWeak } from '../gain.js';
 import { pendingSuggestion, suggestionWords, DRAFT_PROMPT } from '../inbox-suggestion.js';
+import { sourceButton } from '../folders.js';
 
 export const CHOICES = [
   ['next', 'Next action', 'I’ll do it'],
@@ -205,7 +206,7 @@ function itemCard(t) {
     <label class="gain-card cl-gain-row"><span class="gain-label"><span aria-hidden="true">✦</span> What do I gain?</span>
       <input type="text" data-cl-gain="${t.id}" value="${esc(t.gain || '')}" maxlength="500" placeholder="Say it in one line, or skip" autocomplete="off"></label>
     ${t.gain_by === 'agent' ? '<span class="chip sug">Claude suggested</span>' : ''}
-    <div class="cl-acts"><button type="button" class="btn small" data-task="${t.id}">Edit details</button><button type="button" class="btn small" data-clarify="ask" title="Copy this item for Claude, to paste into a chat (c). C offers the usual asks.">Ask Claude…<kbd>c</kbd></button></div></div>
+    <div class="cl-acts"><button type="button" class="btn small" data-task="${t.id}">Edit details</button>${sourceButton(t.source_link)}<button type="button" class="btn small" data-clarify="ask" title="Copy this item for Claude, to paste into a chat (c). C offers the usual asks.">Ask Claude…<kbd>c</kbd></button></div></div>
     ${isWeak(t) ? `<div class="gain-weak cl-gain"><p>No gain written, and you’ve skipped this ${t.clarify_skips} times.</p>
       <div class="st-btns"><button class="btn small" data-cl-gain-focus>Add a gain</button><button class="btn small" data-clarify="someday">Someday</button><button class="btn small" data-clarify="trash">Drop</button></div></div>` : ''}`;
 }
