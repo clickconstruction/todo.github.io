@@ -87,7 +87,7 @@ function bucketHtml(r, i, st, lineCount) {
     ${time}
     ${historyHtml(r, st.key)}
     <ul class="bk-lines">${r.lines.map((l) => lineHtml(l, r)).join('')}${r.goal && !r.lines.length ? '' : emptyWord}</ul>
-    <div class="bk-foot"><span class="bk-adds"><button type="button" class="link-btn" data-bk="add-card" data-bucket="${r.id}">＋ Card</button><button type="button" class="link-btn" data-bk="add-daily" data-bucket="${r.id}">＋ Daily</button><button type="button" class="link-btn" data-bk="add-label" data-bucket="${r.id}">＋ Label</button></span>
+    <div class="bk-foot"><span class="bk-adds"><button type="button" class="link-btn" data-bk="add-card" data-bucket="${r.id}">＋ Card</button><button type="button" class="link-btn" data-bk="add-daily" data-bucket="${r.id}">＋ Daily</button><button type="button" class="link-btn" data-bk="add-label" data-bucket="${r.id}">＋ Label</button>${r.bucket.six && listOf(st.key).length < SIX ? `<button type="button" class="link-btn bk-suggest" data-bk="suggest" data-bucket="${r.id}" title="Cards to pick for today’s free places, each with its reason">✦ Suggest${listOf(st.key).length ? '' : ' six'}</button>` : ''}</span>
       ${on ? `<button type="button" class="btn small" data-bk="skip" data-bucket="${r.id}" title="Set this bucket aside for today. It is recorded as skipped, not full, and the next one opens.">Not today</button>` : r.state === 'skipped' ? `<button type="button" class="link-btn muted" data-bk="unskip" data-bucket="${r.id}">Take it back</button>` : ''}</div>
   </section>`;
 }
@@ -206,7 +206,7 @@ function takeOut(l) {
   B.putAwayLine(l.line, true).then(() => toast(l.kind === 'daily' ? 'Out of the buckets · still in Today' : 'Label put away', [{ label: 'Undo', run: () => B.putAwayLine(l.line, false) }]));
 }
 // Cards come from the day's own list (Six's): the same picker, the same six places.
-function openAddCard(b) {
+function openAddCard(b, suggest = false) {
   const key = B.todayKey();
   const list = listOf(key);
   if (list.length >= SIX) { toast('Today already has six cards. Finish one, or take one off.'); return; }
@@ -214,7 +214,7 @@ function openAddCard(b) {
   const land = async (fresh) => { if (fresh && fresh.length) { await B.placeCards(fresh, b.id, key); await setList(key, B.groupedFocus(key)); app.render(); } };
   const before = (fresh) => { B.placeHere(fresh, b.id, key); const n = list.length + fresh.length; return `${fresh.length === 1 ? 'Added' : `${fresh.length} added`} to “${b.name}” · ${n} of ${SIX} cards today`; };
   openSixPicker({ key, which: 'today', free: SIX - list.length, listed: new Set(list), other: { which: 'tomorrow', ids: listOf(tomorrow) },
-    onAdd: async (ids) => land(await addMany(key, ids, { before })), onCreate: async (a, ids) => land(await createAndAdd(key, a, ids, { before })), onClose: () => { if (location.hash.startsWith('#buckets')) app.render(); } });
+    onAdd: async (ids) => land(await addMany(key, ids, { before })), onCreate: async (a, ids) => land(await createAndAdd(key, a, ids, { before })), onClose: () => { if (location.hash.startsWith('#buckets')) app.render(); }, suggest });
 }
 
 // ---------- actions ----------
@@ -291,4 +291,5 @@ export async function bucketsAction(el) {
   if (a === 'add-label') { openAddLabel(b); return; }
   if (a === 'add-daily') { openAddDaily(b); return; }
   if (a === 'add-card') openAddCard(b);
+  if (a === 'suggest') openAddCard(b, true);
 }

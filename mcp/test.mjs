@@ -1392,6 +1392,16 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   const y = [openIds[0], openIds[1]];
   db.daily_reviews.push({ id: id(), user_id: UID, day: yest, focus: [y[0], doneId, y[1]], carried: [], carried_at: null, started_at: null, shutdown_at: null });
   assert(s0.which === 'today' && s0.count === (todayRow.focus || []).length && s0.limit === 6 && s0.suggestions && Array.isArray(s0.suggestions.next) && Array.isArray(s0.suggestions.due), 'six status: today\'s list, with suggestions');
+  { // picks: the cards to offer for the free places, each with its reason as one sentence (js/six-suggest.js)
+    const pk = s0.suggestions.picks; const free0 = 6 - s0.count;
+    const tmrList = (db.daily_reviews.find((r) => r.day === tmr && r.user_id === UID) || {}).focus || [];
+    assert(Array.isArray(pk) && pk.length >= 1 && pk.length <= free0 && pk.every((x) => x.id && x.title && /\.$/.test(x.why) && x.action && x.fact && x.why.includes(x.action) && x.why.includes(x.fact)), 'six status picks: up to the free places, each with why, action and fact');
+    assert(pk.every((x) => { const t = db.tasks.find((k) => k.id === x.id); return t && t.user_id === UID && !t.completed_at && !t.dropped_at && !t.in_inbox && !t.daily && !(todayRow.focus || []).includes(x.id) && !tmrList.includes(x.id); }) && new Set(pk.map((x) => x.id)).size === pk.length, 'six status picks: open cards of the owner, none on a list already');
+    const late = db.tasks.find((t) => t.id === pk[0].id);
+    const dueFirst = db.tasks.some((t) => t.user_id === UID && pk.some((x) => x.id === t.id) && t.due_at && t.due_at < new Date().toISOString());
+    assert(!dueFirst || /due/.test(pk[0].why), `six status picks: an overdue card comes first and says so (${pk[0].why})`);
+    assert(late && pk[0].why === pk[0].why.trim() && pk[0].why.split('. ').length === 1, 'six status picks: one short sentence');
+  }
   const c = await tool('six', { action: 'carry' });
   assert(c.carried_over.join() === y.join() && c.items[0].id === y[0] && c.items[0].carried_over && c.items[0].rank === 1 && c.now === y[0], 'carry: yesterday\'s open leftovers come first, the done one stays behind');
   assert((await tool('six', { action: 'carry' })).count === c.count, 'carrying again changes nothing');

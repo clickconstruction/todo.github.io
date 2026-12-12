@@ -193,7 +193,7 @@ async function dayBuckets(check) {
   check('a card ticked here is completed; with every bucket full or skipped the rest of the lists is open', !!tb.tasks.find((x) => x.id === 't4').completed_at && bk('bk4').classList.contains('rest') && bk('bk4').classList.contains('on') && has('.bk[data-bucket="bk4"]', 'you are through today’s buckets') && has('.view-sub', 'through') && /^rest on\|.*open/.test(rows()[3]), rows().join(' / '));
   // the day's cards are Six's list
   window.__sixPollMs = 150; // Six polls while it is open; a slow poll left running would be the six suite's poll too
-  await go('#six');
+  await go('#six/today'); // by name: from the evening hour a bare #six opens on tomorrow
   check('Six shows the same cards, each with its bucket', $$('[data-six-card]').length === todayRow().focus.length && has('[data-six-card="t3"]', 'must happen today') && has('[data-six-card="t4"]', 'move one project'));
   // Undo the carry
   await go('#buckets'); $('[data-bk="uncarry"]').click(); await until(() => !$('.six-carried') && !todayRow().focus.includes('t11') && !!tb.day_bucket_lines.find((l) => l.carried_from === 'ln4').archived_at);
@@ -214,6 +214,37 @@ async function dayBuckets(check) {
   check('on another page only the gauge follows', /^open on/.test(rows()[0]) && location.hash === '#inbox', rows().join(' / '));
   elsewhere(true); await until(() => /^full/.test(rows()[0] || ''), 2500);
   window.__bkLookMs = 0; await go('#buckets');
+  // ✦ Suggest: the cards to pick for the free places, each with its reason as one sentence (js/six-suggest.js)
+  const S = await import('/js/six-suggest.js');
+  const sOpts = { day: '2026-12-12', today: '2026-12-12', now: new Date('2026-12-12T15:00:00Z'), dayOf: (iso) => iso.slice(0, 10), timeOf: (iso) => iso.slice(11, 16), projects: [{ id: 'p', name: 'Books', goal_id: 'g' }], goals: [{ id: 'g', title: 'Close the books', status: 'active' }] };
+  const sT = (id, o) => ({ id, title: id, created_at: '2026-12-10T12:00:00Z', ...o });
+  const sList = [sT('a', { due_at: '2026-12-08T17:00:00Z' }), sT('b', { due_at: '2026-12-10T17:00:00Z' }), sT('c', { due_at: '2026-12-12T17:00:00Z' }), sT('d', { flagged: true }), sT('e', { planned_at: '2026-12-07T17:00:00Z' }), sT('f', { project_id: 'p' }), sT('g', { due_at: '2026-11-02T17:00:00Z' }), sT('h', {})];
+  const sAll = S.suggestSix(sList, { ...sOpts, limit: 6 });
+  const sOf = (id) => S.whyFor(sList.find((t) => t.id === id), sOpts);
+  check('rules: a reason is one sentence with two parts marked, the action and the fact', sOf('a').sentence === 'Finish it today: it was due 4 days ago.' && sOf('a').action === 'Finish it today' && sOf('a').fact === '4 days ago' && sOf('a').why.filter((x) => x.u).length === 2 && sOf('c').sentence === 'Finish it today: it is due today.' && sOf('g').sentence === 'Finish it or re-date it: it was due Nov 2.' && sOf('d').sentence === 'Do it today: you flagged it as important now.' && sOf('e').sentence === 'Do it or re-plan it: its planned day was 5 days ago.' && sOf('f').sentence === 'Take one step toward your goal: Close the books.' && sOf('h').sentence === 'Pick it up: it is ready to do now.', JSON.stringify(sList.map((t) => sOf(t.id).sentence)));
+  check('rules: no more than two for the same reason while another reason has a card, best first', sAll.map((x) => x.t.id).join() === 'c,b,d,e,f,h' && S.suggestSix(sList.slice(0, 3), { ...sOpts, limit: 6 }).length === 3 && S.suggestSix(sList, { ...sOpts, day: '2026-12-13', limit: 1 })[0].sentence === 'Finish it tomorrow: it is due today.', sAll.map((x) => `${x.t.id}:${x.kind}`).join());
+  const sixBucket = tb.day_buckets.find((b) => b.six && !b.archived_at).id;
+  const before = [...todayRow().focus];
+  check('✦ Suggest sits in the bucket Six’s cards land in, and nowhere else', $$('[data-bk="suggest"]').length === 1 && !!$('[data-bk="suggest"]', bk(sixBucket)));
+  localStorage.setItem('todo.six.pick', JSON.stringify({ source: 'flagged' }));
+  $('[data-bk="suggest"]').click(); await until(() => $('#sheet2').open);
+  const sRows = () => { const out = []; let el = $('#sheet2 .sp-group'); for (el = el && el.nextElementSibling; el && el.matches('.sp-row'); el = el.nextElementSibling) out.push(el); return out; };
+  const sIds = sRows().map((r) => r.dataset.spRow);
+  check('it opens on the suggestions (whatever place was looked at last), each with a reason: two underlined parts', has('#sheet2 h2', 'suggested for today') && has('#sheet2 .sp-group', 'suggested for today', 'and why') && $('#sheet2 [data-sp-source="suggested"]').classList.contains('on') && sIds.length >= 1 && sIds.length <= 6 - before.length && sRows().every((r) => $$('.sp-why u', r).length === 2 && /\.$/.test($('.sp-why', r).innerText)) && JSON.parse(localStorage.getItem('todo.six.pick')).source === 'flagged', `${sIds.length} of ${6 - before.length}`);
+  check('the suggested ones are ticked, so one press adds them', sRows().every((r) => $('.sp-tick', r).classList.contains('on')) && has('#sheet2 [data-sp-add]', `add ${sIds.length} to today`) && !sIds.some((id) => before.includes(id)));
+  $(`#sheet2 [data-sp-tick="${sIds[0]}"]`).click(); await wait(50);
+  check('unticking one leaves it out', has('#sheet2 [data-sp-add]', sIds.length > 1 ? `add ${sIds.length - 1} to today` : 'add to today') && !$(`#sheet2 [data-sp-tick="${sIds[0]}"]`).classList.contains('on'));
+  $(`#sheet2 [data-sp-tick="${sIds[0]}"]`).click(); await wait(50);
+  $('#sheet2 [data-sp-add]').click(); await until(() => sIds.every((id) => todayRow().focus.includes(id) && (todayRow().buckets.of || {})[id] === sixBucket));
+  check('adding puts them on today’s list, in that bucket', sIds.every((id) => todayRow().focus.includes(id) && todayRow().buckets.of[id] === sixBucket && !!$(`[data-bk="line"][data-id="${id}"], [data-bk="tick"][data-id="${id}"]`, bk(sixBucket))) && todayRow().focus.length === before.length + sIds.length, JSON.stringify(todayRow().buckets.of));
+  await go('#six/today');
+  check('Six has ✦ Suggest beside Add while a place is free, and not once the list is full', todayRow().focus.length < 6 ? !!$('[data-six="suggest"]') : !$('[data-six="suggest"]') && $('[data-six="add"]').disabled);
+  await go('#six/tomorrow');
+  $('[data-six="suggest"]').click(); await until(() => $('#sheet2').open);
+  check('on tomorrow it suggests for tomorrow, and never a card that is on today', has('#sheet2 h2', 'suggested for tomorrow') && $$('#sheet2 .sp-tick.on').length <= 6 && !todayRow().focus.some((id) => $(`#sheet2 [data-sp-row="${id}"]:not(.off)`)) && $$('#sheet2 .sp-why').every((w) => !/\btoday\b/.test($('u', w).innerText)), $$('#sheet2 .sp-why').map((w) => w.innerText).join(' | '));
+  $('#sheet2 [data-sp-cancel]').click(); await wait(50);
+  localStorage.removeItem('todo.six.pick');
+  await go('#buckets');
   // Customize hides it
   app.settings = { ...app.settings, sidebar: { hidden: ['buckets'] } }; (await import('/js/router.js')).render(); await wait(50);
   check('Customize → Hide takes the gauge out of the sidebar', gauge().classList.contains('nav-hidden') && getComputedStyle(gauge()).display === 'none');

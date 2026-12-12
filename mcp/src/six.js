@@ -2,12 +2,13 @@
 // The same rows as the app and the Daily review (daily_reviews.focus). Carry-over is the database's
 // six_carry / six_uncarry, as in the app (js/views/six.js).
 import { rankNow } from '../../js/whatnow.js';
+import { suggestSix } from '../../js/six-suggest.js';
 
 const SIX = 6;
 export function sixTools({ localDate, zonedToIso, availableTasks }) {
   return [{
     name: 'six',
-    description: 'Six, the Ivy Lee list: up to six cards for a day, in order. The first open one is "now"; finished ones stay in place. action: status (default; day today|tomorrow: the list with ranks, gains and what is done, plus suggestions: overdue and due, flagged, what What now? would pick next) · add (ids, day: to the end, planned for that day) · remove (id, day) · move (id, day, to: top|bottom|up|down or a position 1–6) · tomorrow (id: from today\'s list to the end of tomorrow\'s) · today (id: from tomorrow\'s to today\'s) · carry (what was left of the day before comes to the top of today, once a day; the app does this when today is first opened) · undo_carry. Finishing one is complete_task; a dropped one stays in its place as dropped, not done. Six is the limit on each day.',
+    description: 'Six, the Ivy Lee list: up to six cards for a day, in order. The first open one is "now"; finished ones stay in place. action: status (default; day today|tomorrow: the list with ranks, gains and what is done, plus suggestions: picks = the cards to offer for the free places, best first, each with why (one short sentence), action (what to do about it) and fact (what says so), the same ones and the same words as the app shows under ✦ Suggest; then overdue and due, flagged, what What now? would pick next. Offer the picks with their reasons and add only what the user chooses) · add (ids, day: to the end, planned for that day) · remove (id, day) · move (id, day, to: top|bottom|up|down or a position 1–6) · tomorrow (id: from today\'s list to the end of tomorrow\'s) · today (id: from tomorrow\'s to today\'s) · carry (what was left of the day before comes to the top of today, once a day; the app does this when today is first opened) · undo_carry. Finishing one is complete_task; a dropped one stays in its place as dropped, not done. Six is the limit on each day.',
     inputSchema: { type: 'object', properties: {
       action: { type: 'string', enum: ['status', 'add', 'remove', 'move', 'tomorrow', 'today', 'carry', 'undo_carry'], default: 'status' },
       day: { type: 'string', enum: ['today', 'tomorrow'], default: 'today' },
@@ -100,12 +101,15 @@ export function sixTools({ localDate, zonedToIso, availableTasks }) {
       const next = rankNow(pool.filter((t) => !dueIds.has(t.id) && !flagIds.has(t.id)), { tz: api.tz, endOfToday: new Date(end), projects, goals, limit: 5 }).items;
       const brief = (t) => ({ id: t.id, title: t.title, project: (projects.find((p) => p.id === t.project_id) || {}).name, due: t.due_at || undefined, flagged: t.flagged || undefined });
       const free = SIX - items.length;
+      // The cards to offer for the free places, with the reason the app gives (js/six-suggest.js); a card on the other day's list is left there.
+      const otherDay = new Set(free > 0 ? listOf(await row(outKey === today ? tomorrow : today)) : []);
+      const picks = free > 0 ? suggestSix(pool.filter((t) => !otherDay.has(t.id) && !t.steps_single), { projects, goals, now, day: outKey, today, dayOf: (iso) => localDate(iso, api.tz), timeOf: (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: api.tz }), limit: free }) : [];
       return {
         day: outKey, which: dayName(outKey), count: items.length, limit: SIX,
         carried_over: carried.size ? [...carried] : undefined,
         now: nowT ? nowT.id : undefined,
         items: items.map((t, i) => ({ rank: i + 1, ...shaped.get(t.id), now: t === nowT || undefined, carried_over: carried.has(t.id) || undefined, done: !!t.completed_at, dropped: (!!t.dropped_at && !t.completed_at) || undefined })), // dropped isn't done
-        suggestions: free > 0 ? { due: due.slice(0, 8).map(brief), flagged: flagged.slice(0, 8).map(brief), next: next.map(({ t, reasons }) => ({ ...brief(t), why: reasons.map((x) => x.text) })) } : undefined,
+        suggestions: free > 0 ? { picks: picks.map((x) => ({ ...brief(x.t), why: x.sentence, action: x.action, fact: x.fact })), due: due.slice(0, 8).map(brief), flagged: flagged.slice(0, 8).map(brief), next: next.map(({ t, reasons }) => ({ ...brief(t), why: reasons.map((x) => x.text) })) } : undefined,
         note: free > 0 ? `${free} place${free === 1 ? '' : 's'} free. Adding plans the card for that day.` : 'Six is the limit. Finish one, send one to the other day, or remove one before adding.',
       };
     },

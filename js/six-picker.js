@@ -10,6 +10,9 @@
 // or right-clicking it) opens the card's editor over the picker; the list redraws when it saves. The copy
 // button before it puts the card's title on the clipboard. When no open card has the title typed, the
 // list ends with "Save “…” and add it to today": a new card, read as Capture reads a line.
+// Suggested starts with the cards to pick for the free places (js/six-suggest.js), each with its reason
+// as one sentence, the action and the fact underlined; every other row there says its reason the same
+// way. Opened with `suggest`, it shows Suggested whatever place was looked at last, with those ticked.
 import { db, esc, byId, isOpen, toast, $, taskSort, tagsFor, tagLabel, sortedTags } from './state.js';
 import { isAvailable, cardBlockers, isSequenceBlocked, sequentialHead, projectOf } from './availability.js';
 import { rankNow } from './whatnow.js';
@@ -19,6 +22,7 @@ import { startOfToday, addDays, isDeferred, fmtDate } from './dates.js';
 import { dayKey, isWaiting, waitingPerson } from './gtd.js';
 import { openEditor } from './editors/task.js';
 import { parseCapture, dayLabel as dayWord } from './capture-grammar.js';
+import { suggestSix, whyFor } from './six-suggest.js';
 
 const SOURCES = [['suggested', 'Suggested'], ['matrix', 'Matrix'], ['forecast', 'Forecast'], ['projects', 'Projects'], ['tags', 'Tags'], ['flagged', 'Flagged']];
 const FORECAST = [['overdue', 'Overdue'], ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'This week']];
@@ -36,6 +40,14 @@ const dayLabel = (d) => d.toLocaleDateString(undefined, { weekday: 'long', day: 
 const shortDay = (iso) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short' });
 // A card that could be picked: open, an action (not a daily checkbox or a bucket of steps).
 const pickable = (t) => isOpen(t) && !t.daily && !t.steps_single;
+// A reason as a sentence: the action and the fact underlined.
+export const whyHtml = (parts) => (parts || []).map((x) => (x.u ? `<u>${esc(x.text)}</u>` : esc(x.text))).join('');
+const timeOf = (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+// The cards to suggest for a day's free places, each with its reason. `skip` holds what is on a list already.
+export function suggestionsFor(key, free, skip = new Set()) {
+  const tasks = db.tasks.filter((t) => pickable(t) && isAvailable(t) && !t.in_inbox && !skip.has(t.id));
+  return suggestSix(tasks, { projects: db.projects, goals: db.goals || [], day: key, today: dayKey(new Date()), dayOf: (iso) => dayKey(new Date(iso)), timeOf, limit: Math.min(6, Math.max(0, free)) });
+}
 
 // Why a card isn't next: what it waits for, the step before it, a date, a person.
 function laterWhy(t) {
@@ -59,10 +71,10 @@ function nextLater(list) {
   return { next, later };
 }
 
-export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate = null, onClose = () => {} }) {
+export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate = null, onClose = () => {}, suggest = false }) {
   const dlg = $('#sheet2');
   const saved = pref();
-  const st = { source: SOURCES.some(([k]) => k === saved.source) ? saved.source : 'suggested', sub: saved.sub || {}, q: '', ticked: [], active: 0, everywhere: false, held: false,
+  const st = { source: !suggest && SOURCES.some(([k]) => k === saved.source) ? saved.source : 'suggested', sub: saved.sub || {}, q: '', ticked: [], active: 0, everywhere: false, held: false,
     open: { projects: new Set(saved.openProjects || []), tags: new Set(saved.openTags || []) }, later: new Set(), rows: [] };
   const end = { today: (() => { const d = startOfToday(); d.setHours(23, 59, 59, 999); return d; })() };
   end.day = which === 'tomorrow' ? addDays(end.today, 1) : end.today;
@@ -73,19 +85,28 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
 
   // ---------- what each place shows: groups of rows ----------
   const row = (t, extra = []) => ({ t, chips: [projName(t) ? chip(projName(t)) : '', ...extra].filter(Boolean) });
+  // The picks and the reasons are worked out once per look at the library (again after a card is edited).
+  const whyOpts = { projects: db.projects, goals: db.goals || [], day: key, today: dayKey(new Date()), dayOf: (iso) => dayKey(new Date(iso)), timeOf };
+  let picked = null;
+  const picks = () => picked || (picked = suggestionsFor(key, free, new Set([...listed, ...other.ids])));
+  const why = (t) => whyFor(t, whyOpts).why;
   const dueChip = (t) => (t.due_at ? chip(new Date(t.due_at) < startOfToday() ? 'overdue' : new Date(t.due_at) <= end.today ? 'due today' : `due ${shortDay(t.due_at)}`, 'red') : '');
   const flagChip = (t) => (t.flagged ? chip('🚩 flagged') : '');
   const suggested = () => {
-    const avail = db.tasks.filter((t) => pickable(t) && isAvailable(t) && !t.in_inbox && !listed.has(t.id));
+    const mine = picks();
+    const mineIds = new Set(mine.map((x) => x.t.id));
+    const avail = db.tasks.filter((t) => pickable(t) && isAvailable(t) && !t.in_inbox && !listed.has(t.id) && !mineIds.has(t.id));
     const due = avail.filter((t) => t.due_at && new Date(t.due_at) <= end.day).sort((a, b) => a.due_at.localeCompare(b.due_at));
     const dueIds = new Set(due.map((t) => t.id));
     const flagged = avail.filter((t) => t.flagged && !dueIds.has(t.id));
     const flagIds = new Set(flagged.map((t) => t.id));
     const next = rankNow(avail.filter((t) => !dueIds.has(t.id) && !flagIds.has(t.id)), { projects: db.projects, goals: db.goals || [], endOfToday: end.day, limit: 5 }).items;
+    const said = (r) => ({ ...r, why: why(r.t) });
     return [
-      { label: which === 'today' ? 'Overdue and due today' : 'Overdue and due by tomorrow', rows: due.slice(0, 8).map((t) => row(t, [dueChip(t), flagChip(t)])) },
-      { label: 'Flagged', rows: flagged.slice(0, 8).map((t) => row(t, [dueChip(t), flagChip(t)])) },
-      { label: 'What now? would pick next', rows: next.map(({ t, reasons }) => row(t, reasons.filter((r) => r.kind !== 'time').slice(0, 2).map((r) => chip(r.text)))) },
+      { label: `Suggested for ${which}`, hint: mine.length === 1 ? 'the one to pick, and why' : `the ${mine.length} to pick, and why`, rows: mine.map((x) => ({ ...row(x.t), why: x.why })) },
+      { label: which === 'today' ? 'Overdue and due today' : 'Overdue and due by tomorrow', rows: due.slice(0, 8).map((t) => said(row(t, [dueChip(t), flagChip(t)]))) },
+      { label: 'Flagged', rows: flagged.slice(0, 8).map((t) => said(row(t, [dueChip(t), flagChip(t)]))) },
+      { label: 'What now? would pick next', rows: next.map(({ t, reasons }) => said(row(t, reasons.filter((r) => r.kind !== 'time').slice(0, 2).map((r) => chip(r.text))))) },
     ].filter((g) => g.rows.length);
   };
   const matrix = () => {
@@ -155,7 +176,7 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
     const on = st.ticked.includes(r.t.id);
     return `<li class="sp-row ${day ? 'off' : ''} ${r.later ? 'later' : ''} ${i === st.active ? 'act' : ''}" data-sp-row="${r.t.id}">
       <button type="button" class="sp-tick ${on ? 'on' : ''}" data-sp-tick="${r.t.id}" aria-label="${on ? 'Ticked' : 'Tick'}" ${day ? 'disabled' : ''}>✓</button>
-      <div class="sp-main"><div class="sp-title">${esc(r.t.title)}</div><div class="sp-meta">${r.chips.join('')}${day ? chip(`on ${day} already · ${ord(rank(r.t))}`) : ''}</div></div>
+      <div class="sp-main"><div class="sp-title">${esc(r.t.title)}</div>${r.why ? `<div class="sp-why">${whyHtml(r.why)}</div>` : ''}<div class="sp-meta">${r.chips.join('')}${day ? chip(`on ${day} already · ${ord(rank(r.t))}`) : ''}</div></div>
       <button type="button" class="sp-gear" data-sp-copy="${r.t.id}" aria-label="Copy the title" title="Copy">⧉</button><button type="button" class="sp-gear" data-sp-edit="${r.t.id}" aria-label="Edit this card" title="Edit">⚙</button></li>`;
   };
   const chipsHtml = () => {
@@ -269,7 +290,7 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
   const editCard = (id) => {
     const t = byId(db.tasks, id);
     if (!t) return;
-    openEditor(t, {}, { onSaved: () => { st.ticked = st.ticked.filter((x) => byId(db.tasks, x) && isOpen(byId(db.tasks, x))); draw(); setTimeout(() => search.focus(), 0); }, onClose: () => setTimeout(() => search.focus(), 0) });
+    openEditor(t, {}, { onSaved: () => { picked = null; st.ticked = st.ticked.filter((x) => byId(db.tasks, x) && isOpen(byId(db.tasks, x))); draw(); setTimeout(() => search.focus(), 0); }, onClose: () => setTimeout(() => search.focus(), 0) });
   };
   // One click copies the card's title (the clipboard where there is one; a selection to copy by hand otherwise).
   const copyTitle = async (id) => {
@@ -291,8 +312,8 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
   };
 
   dlg.innerHTML = `<form method="dialog" class="part-of-picker six-pick">
-    <div class="sp-head"><h2>Add to ${which}</h2><span class="hint">${free} place${free === 1 ? '' : 's'} free</span></div>
-    <p class="hint" style="margin:0">Suggestions first, or pick where to look. Typing searches there.</p>
+    <div class="sp-head"><h2>${suggest ? `Suggested for ${which}` : `Add to ${which}`}</h2><span class="hint">${free} place${free === 1 ? '' : 's'} free</span></div>
+    <p class="hint" style="margin:0">${suggest ? 'Each with its reason. Untick what you would not do, or pick where else to look.' : 'Suggestions first, or pick where to look. Typing searches there.'}</p>
     <input type="search" data-sp-search aria-label="Search cards" autocomplete="off">
     <div data-sp-chips></div>
     <ul class="po-list sp-list" data-sp-list></ul>
@@ -340,6 +361,7 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
     if (e.key === 'Enter') { e.preventDefault(); const r = st.rows[st.active]; if (r && (r.node || r.sec)) act(r); else if (r && r.create) create(); else add(); return; }
     if (e.key === ' ' && !search.value) { e.preventDefault(); act(st.rows[st.active]); }
   };
+  if (suggest) st.ticked = picks().map((x) => x.t.id).slice(0, free);
   draw();
   dlg.showModal();
   search.focus();

@@ -227,7 +227,7 @@ export function viewSix(arg) {
     ${carried.size ? `<div class="six-carried${[...carried].some((id) => s.flash.has(id)) ? ' six-in' : ''}" role="status"><span>${carried.size === 1 ? 'One came over from yesterday and sits' : `${carried.size} came over from yesterday and sit`} at the top.</span><button type="button" class="link-btn" data-six="uncarry">Undo</button></div>` : ''}
     ${items.length ? body : '<div class="six-empty">Six things, in order. Work the first until it is finished, then the second. What is left tonight goes to the top of tomorrow.</div>'}
     ${which === 'today' && items.length && !open.length ? (droppedN ? '<p class="six-all quiet">Nothing left open</p>' : '<p class="six-all">All done ✓</p>') : ''}
-    <div class="cl-bar six-foot"><button type="button" class="btn" data-six="add" ${full ? 'disabled' : ''}>＋ Add${full ? '' : ` the ${ORD[items.length]}`}</button><span class="hint">${full ? 'Six is the limit. Finish one, or send one to tomorrow.' : `${items.length} of ${SIX}`}</span></div>
+    <div class="cl-bar six-foot"><button type="button" class="btn" data-six="add" ${full ? 'disabled' : ''}>＋ Add${full ? '' : ` the ${ORD[items.length]}`}</button>${full ? '' : `<button type="button" class="btn" data-six="suggest" title="Cards to pick for the free places, each with its reason">✦ Suggest${items.length ? '' : ' six'}</button>`}<span class="hint">${full ? 'Six is the limit. Finish one, or send one to tomorrow.' : `${items.length} of ${SIX}`}</span></div>
     <p class="hint six-keys"><kbd>d</kbd> done · <kbd>n</kbd> not now · <kbd>t</kbd> tomorrow · <kbd>a</kbd> add</p>`;
 }
 
@@ -276,9 +276,10 @@ export async function sixAction(el) {
   const t = el.dataset.id && byId(db.tasks, el.dataset.id);
   const list = listOf(key);
   const i = t ? list.indexOf(t.id) : -1;
-  if (a === 'add') {
+  if (a === 'add' || a === 'suggest') {
+    if (list.length >= SIX) return;
     const otherWhich = which === 'today' ? 'tomorrow' : 'today';
-    openSixPicker({ key, which, free: SIX - list.length, listed: new Set(list), other: { which: otherWhich, ids: listOf(keyOf(otherWhich)) }, onAdd: (ids) => addMany(key, ids), onCreate: (a, ids) => createAndAdd(key, a, ids), onClose: drawIfDirty });
+    openSixPicker({ key, which, free: SIX - list.length, listed: new Set(list), other: { which: otherWhich, ids: listOf(keyOf(otherWhich)) }, onAdd: (ids) => addMany(key, ids), onCreate: (a, ids) => createAndAdd(key, a, ids), onClose: drawIfDirty, suggest: a === 'suggest' });
     return;
   }
   if (a === 'uncarry') {
