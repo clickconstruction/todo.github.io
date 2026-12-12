@@ -214,7 +214,7 @@ export const shapeSvg = (key, size = 20) => `<svg class="sf-svg" viewBox="0 0 24
 // screen reader. Never colour alone.
 export function positionHtml(shape, size = 20) {
   const i = R.shapeIndex(shape);
-  return `<span class="sf-pos" role="img" aria-label="${R.shapeOf(shape).one}: shelf ${i + 1} of 3">${R.SHAPES.map((s, j) => `${j ? '<i class="sf-link" aria-hidden="true"></i>' : ''}<span class="sf-sh${s.key === shape ? ' on' : ''}" title="${s.one}${s.key === shape ? ' (it is here)' : ''}">${shapeSvg(s.key, size)}</span>`).join('')}</span>`;
+  return `<span class="sf-pos" role="img" aria-label="${R.stageName(shape)}: shelf ${i + 1} of 3">${R.SHAPES.map((s, j) => `${j ? '<i class="sf-link" aria-hidden="true"></i>' : ''}<span class="sf-sh${s.key === shape ? ' on' : ''}" title="${R.stageName(s.key)}${s.key === shape ? ' (it is here)' : ''}">${shapeSvg(s.key, size)}</span>`).join('')}</span>`;
 }
 
 // The sheet is open: a folder dropped beside it must not make the browser leave the page to show the folder.

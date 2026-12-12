@@ -89,7 +89,13 @@ async function shelf(check) {
   check('rules: the two questions are the project’s own fields when it has one, the item’s when it has none', R.questionsOpen({ best: 'x', cost: '' }, null) === 1 && R.questionsOpen({ best: 'x', cost: 'y' }, { purpose: '', build_cost: '' }) === 2 && R.questionsOpen({}, { purpose: 'a', build_cost: 'b' }) === 0 && R.QUESTIONS.map((q) => q.project).join() === 'purpose,build_cost');
   const order = R.sortShelf([{ n: 'never-old', last: { at: null, shelved: ago(50) } }, { n: 'old', last: { at: ago(30), shelved: ago(60) } }, { n: 'never-new', last: { at: null, shelved: ago(2) } }, { n: 'new', last: { at: ago(1), shelved: ago(80) } }]).map((r) => r.n).join();
   check('rules: a shelf reads most recently worked on first, then what was never worked on, newest first', order === 'new,old,never-new,never-old', order);
-  check('rules: since when it has been on its shelf, and the shelves in order', R.sinceOf(it, log) === ago(40) && R.nextShape('book') === 'beaker' && R.nextShape('business') === null && R.prevShape('book') === null && R.lineWords(log[1]) === 'Became a beaker (was a book)');
+  check('rules: since when it has been on its shelf, and the shelves in order', R.sinceOf(it, log) === ago(40) && R.nextShape('book') === 'beaker' && R.nextShape('business') === null && R.prevShape('book') === null && R.lineWords(log[1]) === 'Became a beaker (building), was a book');
+  check('rules: the soft labels sit beside every stage name, and are written once', R.SHAPES.map((s) => s.label).join() === 'Planning,Building,Selling' && R.stageName('book') === 'Book · Planning' && R.shelfName('beaker') === 'Beakers · Building' && R.aStage('business') === 'a business (selling)');
+  const jump = [{ id: 's1', item_id: 'j', kind: 'shelved', to_shape: 'book', at: ago(90) }, { id: 's2', item_id: 'j', kind: 'moved', from_shape: 'book', to_shape: 'business', at: ago(10) }];
+  const st = (item, lines) => R.stagesOf(item, lines).map((x) => `${x.state}${x.at ? `@${Math.round((now - new Date(x.at)) / DAY)}` : ''}`).join();
+  check('rules: each stage is here, reached, skipped or still ahead, with the day it was reached', st({ id: 'j', shape: 'business' }, jump) === 'reached@90,skipped,here@10' && st({ id: 'j', shape: 'book' }, jump.slice(0, 1)) === 'here@90,ahead,ahead' && st({ id: 'j', shape: 'book' }, [...jump, { id: 's3', item_id: 'j', kind: 'moved', from_shape: 'business', to_shape: 'book', at: ago(2) }]) === 'here@2,ahead,reached@10', st({ id: 'j', shape: 'business' }, jump));
+  const dusties = R.dustiest([{ n: 'a', dust: { dusty: true, days: 20 } }, { n: 'b', dust: { dusty: false, days: 3 } }, { n: 'c', dust: { dusty: true, days: 70 } }]).map((r) => r.n).join();
+  check('rules: the dusty ones, longest quiet first, each with how long it has sat', dusties === 'c,a' && R.quietWords({ at: ago(41), since: ago(41) }, { days: 41 }, now) === '41 days' && R.quietWords({ at: null, since: ago(70) }, { days: 70 }, now) === 'no work yet' && R.quietWords({ at: ago(130), since: ago(130) }, { days: 130 }, now) === '4 months', dusties);
   check('rules: a dropped folder gives only its name: the path is proposed under the _Todo folder, or not at all', R.proposePath('pipe-sizing', '~/_SYNC/_Todo/') === '~/_SYNC/_Todo/pipe-sizing' && R.proposePath('pipe-sizing', '') === '' && R.cleanFolderName(' a/b:c ') === 'a b c');
   check('rules: a real path is read from a file: link or pasted text, never from a bare name or a browser’s opaque link', R.pathFromText('file:///Users/me/My%20Stuff/kiln/') === '/Users/me/My Stuff/kiln' && R.pathFromText('~/Code/x/') === '~/Code/x' && R.pathFromText('pipe-sizing') === '' && R.pathFromText('file:///.file/id=6571367.123') === '' && R.lastSegment('/a/b/c/') === 'c');
   const day = (t) => { const r = R.readDay(t, now); return r ? R.dayText(r) : null; };
@@ -107,20 +113,51 @@ async function shelf(check) {
   try { localStorage.removeItem('todo.device.name'); } catch { /* ignore */ }
   app.shelf = null;
   await go('#shelf');
-  check('an empty shelf says what it is for and offers the three shelves', $$('[data-sf-shelf]').map((e) => e.dataset.sfShelf).join() === 'book,beaker,business' && has('#view', 'put something on it') && !$('.sf-tile') && !!$('a[data-nav="shelf"]'), text('.sf-sub'));
+  check('an empty shelf says what it is for and offers the three shelves', $$('[data-sf-shelf]').map((e) => e.dataset.sfShelf).join() === 'book,beaker,business' && has('#view', 'put something on it') && !$('.sf-tile') && !!$('.tabs [data-nav="shelf"] a[href="#shelf"]'), text('.sf-sub'));
+  const navBox = () => $('.tabs [data-nav="shelf"]');
+  const navFold = () => $('[data-sf-nav="fold"]', navBox());
+  check('the sidebar’s row is plain while the shelf is empty: no counts, no badge, nothing to open', !$('.sf-nav-counts', navBox()) && !$('.sf-nav-dust', navBox()) && navFold().hidden && $('.sf-nav-list', navBox()).hidden, navBox().innerText);
+  check('the shelves carry their soft labels', $$('.sf-head h2').map((h) => h.textContent.replace(/\s+/g, ' ').trim()).join('|') === 'Books · Planning|Beakers · Building|Businesses · Selling' && !$('.sf-means'), $$('.sf-head h2').map((h) => h.textContent).join('|'));
   window.__mock.demoShelf();
   await loadAll();
   await go('#inbox'); await go('#shelf'); // the hash has to change for the page to draw again
   await until(() => tile('sh3') && !$('.sf-wait'));
   check('the fixture: three shelves, each most recently worked on first', names('book') === '2 m telescope|End of Life Planning|Orbital mechanics' && names('beaker').startsWith('Pipe-sizing calculator|') && names('beaker').endsWith('|Rainwater tank kits') && names('business') === 'Click Plumbing|Frog Pond Holdings', `${names('book')} / ${names('beaker')} / ${names('business')}`);
-  check('a tile says when it was last worked on and what happened lately', has('.sf-tile[data-id="sh3"]', 'pipe-sizing calculator', 'yesterday', '4 cards done this month') && /Beaker: shelf 2 of 3/.test(tile('sh3').innerHTML), text('.sf-tile[data-id="sh3"]'));
+  check('a tile says when it was last worked on and what happened lately', has('.sf-tile[data-id="sh3"]', 'pipe-sizing calculator', 'yesterday', '4 cards done this month') && /Beaker · Building: shelf 2 of 3/.test(tile('sh3').innerHTML), text('.sf-tile[data-id="sh3"]'));
   check('a quiet one reads gathering dust, in words and not by colour alone; an idea can gather dust too', tile('sh5').classList.contains('dusty') && has('.sf-tile[data-id="sh5"]', 'gathering dust · 6 weeks') && !!$('.sf-web', tile('sh5')) && tile('sh7').classList.contains('dusty') && !tile('sh3').classList.contains('dusty') && has('.sf-sub', '3 gathering dust'), text('.sf-tile[data-id="sh5"]'));
   check('a tile marks questions that are still open', has('.sf-tile[data-id="sh5"]', '2 questions open') && has('.sf-tile[data-id="sh6"]', '1 question open') && !$('.sf-q', tile('sh3')));
-  check('what was put away is not on a shelf, and is still kept', !tile('sh9') && has('.sf-sub', '1 put away') && t.shelf_items.some((i) => i.id === 'sh9' && i.archived_at));
+  check('what was taken off the shelf is not on it, and is still kept', !tile('sh9') && has('.sf-sub', '1 taken off the shelf') && t.shelf_items.some((i) => i.id === 'sh9' && i.archived_at));
+  // the sidebar's row: a count per shelf with its shape, an amber badge for the dusty ones, and a list that opens
+  const navLink = $('a', navBox());
+  check('the sidebar’s row counts each shelf and badges what is gathering dust; the labels are in its name and tooltip', $$('.sf-nav-n', navBox()).map((e) => e.textContent).join() === '3,3,2' && $$('.sf-nav-n svg', navBox()).length === 3 && $('.sf-nav-dust', navBox()).textContent === '⏳3' && navLink.getAttribute('aria-label') === 'Shelf: 3 books (planning), 3 beakers (building), 2 businesses (selling); 3 gathering dust' && /3 beakers \(building\)/.test(navLink.title) && navLink.scrollWidth <= navLink.clientWidth, `${navLink.getAttribute('aria-label')} · ${navLink.scrollWidth}/${navLink.clientWidth}`);
+  check('its list is closed until asked for', !navFold().hidden && navFold().getAttribute('aria-expanded') === 'false' && $('.sf-nav-list', navBox()).hidden);
+  navFold().click(); await wait(60);
+  const navRows = () => $$('.sf-nav-row', navBox()).map((e) => e.innerText.replace(/\s+/g, ' ').trim());
+  check('the chevron opens “Gathering dust”: the quiet ones, longest first, with how long each has sat; kept on the device', has('.sf-nav-list', 'gathering dust') && navRows().join('|') === 'Orbital mechanics 4 months|Rainwater tank kits 47 days|Frog Pond Holdings 33 days' && navFold().getAttribute('aria-expanded') === 'true' && JSON.parse(localStorage.getItem('todo.nav.collapsed')).includes('shelf-dust-open'), navRows().join('|'));
+  await go('#inbox');
+  check('…and it is still open on another page', !$('.sf-nav-list', navBox()).hidden && navRows().length === 3);
+  $('.sf-nav-row[data-id="sh5"]', navBox()).click(); await until(() => sheet());
+  check('a name in the list opens that item, from any page', !!sheet() && $('.sf-item-name', sheet()).textContent === 'Rainwater tank kits' && has('#sheet [data-part=when]', 'gathering dust', 'nothing for 6 weeks'), text('#sheet [data-part=when]'));
+  sheet().requestSubmit(); await until(() => !$('#sheet').open);
+  const side = await import('/js/sidebar.js');
+  app.settings = { ...app.settings, sidebar: { hidden: ['shelf'] } }; side.applySidebar();
+  const hiddenNow = getComputedStyle(navBox()).display === 'none';
+  app.settings = { ...app.settings, sidebar: {} }; side.applySidebar();
+  check('hidden in Customize, the row and its list go together', hiddenNow && getComputedStyle(navBox()).display !== 'none');
+  navFold().click(); await wait(60);
+  check('closed again, the list is gone and the badge stays', $('.sf-nav-list', navBox()).hidden && !!$('.sf-nav-dust', navBox()) && !JSON.parse(localStorage.getItem('todo.nav.collapsed')).includes('shelf-dust-open'));
+  await go('#shelf'); await until(() => tile('sh6'));
+  const hist = () => $('#sheet [data-part=history]').textContent.replace(/\s+/g, ' ').toLowerCase(); // folded away: read its text, not what is drawn
 
   // an idea with no project: its own answers, saved as typed
   tile('sh6').click(); await until(() => sheet());
-  check('an idea’s sheet: the three shelves with its own pressed, the two questions, and a project to attach later', $('.sf-stage-btn.on', sheet()).dataset.move === 'book' && $$('.sf-stage-btn', sheet()).length === 3 && has('#sheet', 'if i build this, what is the best possible outcome?', 'if i try to build this, what does it cost?', 'attach a project', 'nothing is uploaded') && !!$('[data-make]', sheet()), text('#sheet').slice(0, 120));
+  const stages = () => $$('.sf-stage-btn', sheet()).map((b) => `${b.dataset.state}:${b.innerText.replace(/\s+/g, ' ').trim().toLowerCase()}`);
+  check('an idea’s sheet: two panes; the three stages with their labels and dates, its own pressed; the questions; a project to attach later', $('.sf-stage-btn.on', sheet()).dataset.move === 'book' && stages().length === 3 && /^here:book · planning since /.test(stages()[0]) && stages()[1] === 'ahead:beaker · building not yet' && stages()[2] === 'ahead:business · selling not yet' && has('#sheet .sf-pane-stand', 'where it stands', 'last worked on', 'attach a project') && has('#sheet .sf-pane-keep', 'what you decide and keep', 'if i build this, what is the best possible outcome?', 'if i try to build this, what does it cost?', 'nothing is uploaded', 'notes') && !!$('[data-make]', sheet()) && has('#sheet .actions', 'take off the shelf', 'done'), stages().join(' | '));
+  const panes = () => [$('.sf-pane-stand', sheet()).getBoundingClientRect(), $('.sf-pane-keep', sheet()).getBoundingClientRect()];
+  check('wide, the panes sit side by side with where it stands on the left', panes()[0].right <= panes()[1].left && Math.abs(panes()[0].top - panes()[1].top) < 2, `${Math.round(panes()[0].right)} ${Math.round(panes()[1].left)}`);
+  $('#sheet').style.width = '380px'; await wait(60);
+  check('narrow (a phone), they stack with where it stands on top', panes()[0].bottom <= panes()[1].top + 1 && Math.abs(panes()[0].left - panes()[1].left) < 2);
+  $('#sheet').style.width = ''; await wait(40);
   type(sheet().elements.cost, 'A winter of evenings and $90 for the blank');
   await until(() => t.shelf_items.find((i) => i.id === 'sh6').cost.startsWith('A winter'), 2000);
   check('an answer saves as it is typed, on the item, and the tile’s mark goes', t.shelf_items.find((i) => i.id === 'sh6').cost === 'A winter of evenings and $90 for the blank' && !$('.sf-q-open', sheet()) && !$('.sf-q', tile('sh6')), t.shelf_items.find((i) => i.id === 'sh6').cost);
@@ -128,11 +165,17 @@ async function shelf(check) {
   $('[data-move="beaker"]', sheet()).click();
   await until(() => $('.sf-flash [data-undo]', sheet()));
   let moves = t.shelf_log.filter((l) => l.item_id === 'sh6' && l.kind === 'moved');
-  check('the Beaker button moves it and the database writes the dated line', t.shelf_items.find((i) => i.id === 'sh6').shape === 'beaker' && moves.length === 1 && moves[0].from_shape === 'book' && moves[0].to_shape === 'beaker' && has('#sheet [data-part=history]', 'became a beaker (was a book)') && names('beaker').startsWith('2 m telescope|'), names('beaker'));
+  check('the Beaker button moves it and the database writes the dated line', t.shelf_items.find((i) => i.id === 'sh6').shape === 'beaker' && moves.length === 1 && moves[0].from_shape === 'book' && moves[0].to_shape === 'beaker' && hist().includes('became a beaker (building), was a book') && /^reached:book · planning reached /.test(stages()[0]) && stages()[1] === 'here:beaker · building since today' && has('#sheet .sf-flash', 'it is now a beaker (building)') && names('beaker').startsWith('2 m telescope|'), stages().join(' | '));
   $('.sf-flash [data-undo]', sheet()).click();
-  await until(() => t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && !has('#sheet [data-part=history]', 'became a beaker'));
-  moves =t.shelf_log.filter((l) => l.item_id === 'sh6' && l.kind === 'moved');
-  check('Undo puts it back and archives the line: nothing is deleted', t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && moves.length === 1 && !!moves[0].archived_at && !has('#sheet [data-part=history]', 'became a beaker'));
+  await until(() => t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && !hist().includes('became a beaker'));
+  moves = t.shelf_log.filter((l) => l.item_id === 'sh6' && l.kind === 'moved');
+  check('Undo puts it back and archives the line: nothing is deleted', t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && moves.length === 1 && !!moves[0].archived_at && !hist().includes('became a beaker') && stages()[1] === 'ahead:beaker · building not yet');
+  // jumping past a stage marks it skipped
+  $('[data-move="business"]', sheet()).click();
+  await until(() => $('.sf-flash [data-undo]', sheet()) && t.shelf_items.find((i) => i.id === 'sh6').shape === 'business');
+  check('pressed straight to Business, the stage in between reads skipped', stages()[1] === 'skipped:beaker · building skipped' && stages()[2] === 'here:business · selling since today' && /^reached:book/.test(stages()[0]), stages().join(' | '));
+  $('.sf-flash [data-undo]', sheet()).click();
+  await until(() => t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && /^here:book/.test(stages()[0]));
   // a place for its files, typed
   type(sheet().elements.file_path, 'telescope'); $('[data-file-add]', sheet()).click(); await wait(120);
   check('a bare name is not a place: a path is asked for', !t.shelf_files.some((f) => f.item_id === 'sh6') && has('#sheet .sf-drop-say', 'only a name'), text('#sheet .sf-drop-say'));
@@ -150,7 +193,8 @@ async function shelf(check) {
   // a project on the shelf: the answers are the project's own, not a copy
   tile('sh3').click(); await until(() => sheet());
   const pz = t.projects.find((p) => p.id === 'pz1');
-  check('with a project: a link that opens it, its own answers, its people and its folder', $('.sf-proj-link', sheet()).getAttribute('href') === '#project/pz1' && sheet().elements.best.value === pz.purpose && has('#sheet', 'jodi reyes', 'first user', 'project’s folder') && !sheet().elements.name, text('#sheet [data-part=project]'));
+  check('with a project: a link that opens it, its own answers, its people and its folder', $('.sf-proj-link', sheet()).getAttribute('href') === '#project/pz1' && sheet().elements.best.value === pz.purpose && has('#sheet', 'jodi reyes', 'first user', 'project’s folder') && !sheet().elements.name && has('#sheet [data-part=project]', 'pipe-sizing calculator', '2 open cards', 'next', 'add gas pipe sizing', 'open project'), text('#sheet [data-part=project]'));
+  check('every place has a button: one on another device can only be copied', $$('#sheet .sf-files li').every((li) => $('[data-open-folder], [data-copy-path]', li)) && !!$('#sheet .sf-files [data-copy-path="~/Code/pipe-sizing-notes"]'), $('#sheet .sf-files').innerHTML.slice(0, 160));
   type(sheet().elements.cost, 'Forty evenings');
   await until(() => pz.build_cost === 'Forty evenings', 2000);
   check('the cost answer is saved on the project, and the shelf item holds no copy', pz.build_cost === 'Forty evenings' && !t.shelf_items.find((i) => i.id === 'sh3').cost);
@@ -186,7 +230,7 @@ async function shelf(check) {
 
   // the project's own page knows it is on the shelf, and its editor holds the same cost
   await go('#project/pz1');
-  check('a shelved project says so on its own page, with a way to the shelf', !!$('#view .sf-chip[data-sf="open"]') && has('#view .sf-chip', 'beaker on the shelf'), text('#view .project-props'));
+  check('a shelved project says so on its own page, with a way to the shelf', !!$('#view .sf-chip[data-sf="open"]') && has('#view .sf-chip', 'beaker · building', 'on the shelf'), text('#view .project-props'));
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   try { localStorage.removeItem('todo.device.name'); } catch { /* ignore */ }
   app.shelf = null;

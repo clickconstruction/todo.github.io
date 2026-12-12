@@ -30,7 +30,7 @@ import { viewChecklists, viewChecklist } from './views/checklists.js';
 import { viewDaily } from './views/daily.js';
 import { viewSix } from './views/six.js';
 import { viewBuckets } from './views/buckets.js';
-import { viewShelf } from './views/shelf.js';
+import { viewShelf, drawShelfNav } from './views/shelf.js';
 import { beginDraw, endDraw, gaugeHtml, hasBuckets, ensureCarry, syncRecordSoon, ensureTicker, ensureWatch } from './buckets.js';
 import { viewSheets, viewDebrief } from './views/sheets.js';
 import { viewSettle } from './views/settle.js';
@@ -122,6 +122,7 @@ export function render() {
   // The day's buckets in the sidebar: a small stepped gauge (a plain link until there are buckets).
   const gauge = $('a[data-nav="buckets"]');
   if (gauge) { gauge.innerHTML = gaugeHtml(); gauge.classList.toggle('nav-gauge', hasBuckets()); }
+  drawShelfNav(); // the Shelf's row: a count per shelf and what is gathering dust
   endDraw();
   if (app.user && !app.libraryLoading) { ensureCarry(); syncRecordSoon(); ensureTicker(); ensureWatch(); }
   applySidebar();

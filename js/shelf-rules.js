@@ -1,20 +1,25 @@
 // The shelf's rules: books, beakers, businesses. No imports, so the Worker can share them (as js/tree-rules.js
 // and js/bucket-rules.js are shared). Everything here is a plain function of what it is given.
 //
-// An item on the shelf is a name on one of three shelves, read as stages in this order: a book (an idea, or
-// something being learned), a beaker (an experiment that is running), a business (operating). It may have a
-// project attached. The shelf is a chosen set: nothing is on it unless it was put there.
+// An item on the shelf is a name on one of three shelves, which are stages in this order: a book (planning),
+// a beaker (building), a business (selling). It may have a project attached. The shelf is a chosen set: nothing is on it unless it was put there.
 
+// `label` is the soft word beside each name (Robert, 2026-12-12: "Books are 'Planning', Beakers are
+// 'Building' and Business' are 'Selling'"). This is the one place they are written: change them here.
 export const SHAPES = [
-  { key: 'book', one: 'Book', many: 'Books', a: 'a book', means: 'an idea, or something you are learning' },
-  { key: 'beaker', one: 'Beaker', many: 'Beakers', a: 'a beaker', means: 'an experiment that is running' },
-  { key: 'business', one: 'Business', many: 'Businesses', a: 'a business', means: 'operating' },
+  { key: 'book', one: 'Book', many: 'Books', a: 'a book', label: 'Planning' },
+  { key: 'beaker', one: 'Beaker', many: 'Beakers', a: 'a beaker', label: 'Building' },
+  { key: 'business', one: 'Business', many: 'Businesses', a: 'a business', label: 'Selling' },
 ];
 export const SHAPE_KEYS = SHAPES.map((s) => s.key);
 export const shapeOf = (key) => SHAPES.find((s) => s.key === key) || SHAPES[0];
 export const shapeIndex = (key) => Math.max(0, SHAPE_KEYS.indexOf(key));
 export const nextShape = (key) => SHAPE_KEYS[shapeIndex(key) + 1] || null;
 export const prevShape = (key) => SHAPE_KEYS[shapeIndex(key) - 1] || null;
+// The stage in words wherever it is spelled out: "Beaker · Building", "Beakers · Building", "a beaker (building)".
+export const stageName = (key) => { const s = shapeOf(key); return `${s.one} · ${s.label}`; };
+export const shelfName = (key) => { const s = shapeOf(key); return `${s.many} · ${s.label}`; };
+export const aStage = (key) => { const s = shapeOf(key); return `${s.a} (${s.label.toLowerCase()})`; };
 
 // Days of quiet before an item reads "gathering dust". A constant, one number per shelf: an experiment
 // nobody has touched for two weeks is not running, a business can go a month between cards, and a book is
@@ -91,11 +96,11 @@ export function latelyLine(item, last, activity) {
     return open ? `nothing done this month · ${open} open` : 'no cards yet';
   }
   if (last.what === 'worked' && last.note) return `“${last.note}”`;
-  if (last.what === 'moved') return `became ${shapeOf(last.to).a} ${inMonth(last.at)}`;
+  if (last.what === 'moved') return `became ${aStage(last.to)} ${inMonth(last.at)}`;
   return item.project_id ? '' : 'an idea · no project yet';
 }
 // What the latest work was, in a few words (the modal says it beside the date).
-export const whatWords = (last) => ({ done: 'a card finished', added: 'a card added', worked: last.note ? `“${last.note}”` : 'progress logged', moved: `became ${shapeOf(last.to).a}` }[last.what] || '');
+export const whatWords = (last) => ({ done: 'a card finished', added: 'a card added', worked: last.note ? `“${last.note}”` : 'progress logged', moved: `became ${aStage(last.to)}` }[last.what] || '');
 
 // The two questions. For an item with a project they are the project's own fields (its "What do I gain?"
 // and its cost to build), so the shelf and the project editor never hold two answers.
@@ -116,6 +121,28 @@ export function sortShelf(rows) {
     const x = time(a.last.at); const y = time(b.last.at);
     if (!Number.isNaN(x) || !Number.isNaN(y)) { if (Number.isNaN(x)) return 1; if (Number.isNaN(y)) return -1; if (x !== y) return y - x; }
     return (time(b.last.shelved) || 0) - (time(a.last.shelved) || 0);
+  });
+}
+
+// How long a dusty item has sat, in the sidebar's few words: "41 days", "4 months", or "no work yet" when
+// nothing has counted since it was put on the shelf.
+export const quietWords = (last, dust, now = Date.now()) => (!last.at ? 'no work yet' : dust.days < 100 ? `${dust.days} day${dust.days === 1 ? '' : 's'}` : spanWords(last.since, now));
+// The dusty ones, longest quiet first: what the sidebar's "Gathering dust" list names. rows = readItem()s.
+export const dustiest = (rows) => rows.filter((r) => r.dust.dusty).sort((a, b) => b.dust.days - a.dust.days);
+
+// Where an item stands on each of the three stages, for the sheet's buttons:
+//   here     it is on this shelf now (at = since when)
+//   reached  it was on this shelf once (at = the latest time it got there)
+//   skipped  an earlier stage it never stood on (put straight on a later shelf, or moved past it)
+//   ahead    a later stage it has not reached
+export function stagesOf(item, log) {
+  const lines = linesOf(log, item.id).filter((l) => (l.kind === 'shelved' || l.kind === 'moved') && l.to_shape);
+  const cur = shapeIndex(item.shape);
+  return SHAPES.map((s, i) => {
+    const hits = lines.filter((l) => l.to_shape === s.key);
+    const at = hits.length ? hits[hits.length - 1].at : null;
+    if (i === cur) return { key: s.key, state: 'here', at: sinceOf(item, log) };
+    return { key: s.key, state: at ? 'reached' : i < cur ? 'skipped' : 'ahead', at };
   });
 }
 
@@ -165,10 +192,10 @@ export function readDay(text, now = Date.now()) {
 export const dayText = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 // One line of history in words: "became a beaker", "put on the shelf as a book", "progress: …".
 export function lineWords(l) {
-  if (l.kind === 'shelved') return `Put on the shelf as ${shapeOf(l.to_shape).a}`;
-  if (l.kind === 'moved') return `Became ${shapeOf(l.to_shape).a}${l.from_shape ? ` (was ${shapeOf(l.from_shape).a})` : ''}`;
-  if (l.kind === 'put_away') return 'Put away';
-  if (l.kind === 'brought_back') return 'Brought back';
+  if (l.kind === 'shelved') return `Put on the shelf as ${aStage(l.to_shape)}`;
+  if (l.kind === 'moved') return `Became ${aStage(l.to_shape)}${l.from_shape ? `, was ${shapeOf(l.from_shape).a}` : ''}`;
+  if (l.kind === 'put_away') return 'Taken off the shelf';
+  if (l.kind === 'brought_back') return 'Put back on the shelf';
   return l.note ? `Worked on it: ${l.note}` : 'Worked on it';
 }
 

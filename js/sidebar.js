@@ -31,6 +31,13 @@ function setCollapsed(group, on) {
   if (gauge) gauge.innerHTML = gaugeHtml();
   applySidebar();
 }
+// A fold inside a row (the Shelf's "Gathering dust" list): the same device setting, under its own name.
+export const navFlag = (name) => collapsed().has(name);
+export function setNavFlag(name, on) {
+  const c = collapsed();
+  if (on) c.add(name); else c.delete(name);
+  try { localStorage.setItem(KEY, JSON.stringify([...c])); } catch { /* private mode: this session only */ }
+}
 const ordered = (group, items) => {
   const order = prefs().order[group] || [];
   const rank = (k) => { const i = order.indexOf(k); return i < 0 ? 100 + items.findIndex(([x]) => x === k) : i; };

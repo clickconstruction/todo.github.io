@@ -190,7 +190,7 @@ export function viewProject(id) {
       <span class="chip" title="${esc(PROJECT_KINDS.find(([v]) => v === p.kind)[2])}">${PROJECT_KINDS.find(([v]) => v === p.kind)[1]}</span>
       ${p.complete_with_last ? '<span class="chip" title="Completes when its last action is done">Auto-complete</span>' : ''}
       ${p.flagged ? '<span class="chip flagged-chip" title="Flagged">⚑ Flagged</span>' : ''}
-      ${itemOfProject(p.id) ? `<a class="chip sf-chip" href="#shelf" data-sf="open" data-id="${itemOfProject(p.id).id}" title="On the shelf: open it there">${shapeSvg(itemOfProject(p.id).shape, 14)} ${shapeOf(itemOfProject(p.id).shape).one} on the shelf</a>` : ''}
+      ${itemOfProject(p.id) ? `<a class="chip sf-chip" href="#shelf" data-sf="open" data-id="${itemOfProject(p.id).id}" title="On the shelf: open it there">${shapeSvg(itemOfProject(p.id).shape, 14)} ${shapeOf(itemOfProject(p.id).shape).one} <span class="sf-soft">· ${shapeOf(itemOfProject(p.id).shape).label}</span> on the shelf</a>` : ''}
       ${projectTagsFor(p.id).map((tg) => `<a class="chip" href="#tag/${tg.id}">${esc(tagLabel(tg))}</a>`).join('')}
       ${app.reorder === p.id ? '<button class="btn small primary" data-act="toggle-reorder">Done reordering</button>' : ''}</p>
     ${referenceBox(p)}
