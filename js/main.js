@@ -39,6 +39,7 @@ import { checklistAction, checklistChange } from './views/checklists.js';
 import { dailyAction, dailySubmit } from './views/daily.js';
 import { sixAction, sixKey } from './views/six.js';
 import { bucketsAction } from './views/buckets.js';
+import { shelfAction } from './views/shelf.js';
 import { sheetsAction, sheetsChange, sheetsSubmit } from './views/sheets.js';
 import { settleAction, settleKey } from './views/settle.js';
 import { fullReviewAction, fullReviewChange, fullReviewKey, startFullReview, activeSession, quickReview } from './views/fullreview.js';
@@ -219,6 +220,7 @@ const CLICKS = [
   ['[data-daily]', (el, e) => { e.stopPropagation(); dailyAction(el); }],
   ['[data-six]', (el, e) => { e.stopPropagation(); sixAction(el); }],
   ['[data-bk]', (el, e) => { e.stopPropagation(); if (!el.disabled) bucketsAction(el); }],
+  ['[data-sf]', (el, e) => { e.stopPropagation(); if (!el.disabled) shelfAction(el); }], // the Shelf: tiles, + Add, put away
   ['[data-sheet], [data-debrief]', (el, e) => { e.stopPropagation(); sheetsAction(el, e); }],
   ['[data-settle]', (el, e) => { e.stopPropagation(); if (!el.disabled) settleAction(el); }],
   ['[data-fr]', (el, e) => { if (e.target.closest && e.target.closest('a[href]')) return; e.stopPropagation(); fullReviewAction(el, e); }], // a link inside a row is just a link
@@ -351,7 +353,7 @@ $('#more-tab').onclick = () => {
 window.addEventListener('hashchange', render);
 // ⏎ on a focused fold chevron (or Fold all) presses it, as Space does: the shortcuts below would take the key first
 // ("open the selected item") and the button would never hear it.
-view.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.closest && e.target.closest('[data-fold], [data-fold-all]')) e.stopPropagation(); });
+view.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.closest && e.target.closest('[data-fold], [data-fold-all], [data-sf]')) e.stopPropagation(); });
 // The Inbox box and a project's own box read their line with captureLine (js/capture-line.js), as the sweep's does.
 
 document.addEventListener('keydown', (e) => {

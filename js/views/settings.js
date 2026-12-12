@@ -10,6 +10,7 @@ import { fmtDate } from '../dates.js';
 import { resultLines, stripIcon, when, timeOnly } from '../pushResult.js';
 import { captureSection, createCaptureKey, openCaptureGuide } from './capture.js';
 import { openFolderUrl } from '../folders.js';
+import { deviceName, setDeviceName, deviceHint } from '../shelf.js';
 
 const MCP_URL = 'https://mcp.todotooling.com/mcp';
 const CAPTURE_EMAIL = 'inbox@todotooling.com';
@@ -359,6 +360,7 @@ function foldersSection() {
     <p class="view-sub">An action or project can name the folder that holds its files. Its <b>📂 Open folder</b> button opens it in Finder through a Shortcut (websites can’t open folders themselves). Mac only.</p>
     <div class="settings-card">
       <label class="set-row"><span class="set-text"><b>Your _Todo folder</b><span class="hint">support files for live actions; “Use …” suggests a subfolder named like the action</span></span><input type="text" data-setting-text="todo_folder" value="${esc(st.todo_folder || '')}" placeholder="~/_SYNC/MAGA/_Todo" spellcheck="false" style="max-width:280px"></label>
+      <label class="set-row"><span class="set-text"><b>This device’s name</b><span class="hint">kept in this browser only; the Shelf writes it beside a place for files (“${esc(deviceName() || deviceHint())} · ~/…”), since a web page can’t read a computer’s own name</span></span><input type="text" data-device-name value="${esc(deviceName())}" placeholder="${esc(deviceHint())}" maxlength="60" style="max-width:200px"></label>
       <label class="set-row"><span class="set-text"><b>Shortcut name</b><span class="hint">the Shortcut the button runs</span></span><input type="text" data-setting-text="folder_shortcut" value="${esc(st.folder_shortcut || 'Open in Finder')}" maxlength="100" style="max-width:200px"></label>
       <p style="margin:12px 0 4px"><b>Set up the Shortcut once</b> (on your Mac):</p>
       <ol class="folder-steps">
@@ -398,6 +400,8 @@ document.addEventListener('change', async (e) => {
   if (wdays) { await saveSettings({ waiting_followup_days: Number(wdays.value) }); return; }
   const dn = e.target.closest && e.target.closest('[data-setting-daily-notify]');
   if (dn) { await saveSettings({ daily_notify: dn.checked }); return; }
+  const dev = e.target.closest && e.target.closest('[data-device-name]');
+  if (dev) { const n = setDeviceName(dev.value); toast(n ? `This browser is “${n}”` : 'This browser has no name'); app.render(); return; }
   const txt = e.target.closest && e.target.closest('[data-setting-text]');
   if (txt) { const k = txt.dataset.settingText; const v = txt.value.trim(); await saveSettings({ [k]: v || (k === 'folder_shortcut' ? 'Open in Finder' : null) }); app.render(); return; }
   const notify = e.target.closest && e.target.closest('[data-setting-review-notify]');

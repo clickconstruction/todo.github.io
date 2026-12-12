@@ -81,6 +81,7 @@
         { id: 'pl2', user_id: uid, name: 'Office', address: '200 Travis St', lat: 29.8000, lng: -95.3700, google_place_id: null, radius_m: 152, notes: '', archived_at: null, created_at: at(-9), updated_at: at(-9) },
         { id: 'pl3', user_id: uid, name: 'Old storage unit', address: '', lat: 29.9, lng: -95.5, google_place_id: null, radius_m: 402, notes: '', archived_at: at(-2), created_at: at(-30), updated_at: at(-2) },
       ],
+      shelf_items: [], shelf_log: [], shelf_files: [],
       daily_ticks: [], day_buckets: [], day_bucket_lines: [], tree_links: [], trees: [], tree_stages: [], tree_items: [], task_waits: [], events: [], perspectives: [], imports: [], settle_ops: [], review_sessions: [], review_items: [], slipbox_notes: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], task_contacts: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], api_tokens: [], pairing_codes: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], email_senders: [{ id: 'e1', user_id: uid, email: 'robert@douglasmining.com', created_at: at(-10) }],
     };
   }
@@ -95,7 +96,7 @@
   const touch = () => { if (keeping && !saveT) saveT = setTimeout(saveNow, 150); };
   window.addEventListener('pagehide', () => { if (saveT) { clearTimeout(saveT); saveNow(); } });
   function restore() {
-    try { const kept = JSON.parse(stored(STORE) || 'null'); if (!kept || !kept.tables || !kept.tables.trees || !kept.tables.day_buckets) return false; n = kept.n || 0; tables = kept.tables; Object.keys(seed()).forEach((k) => { if (!tables[k]) tables[k] = []; }); window.__mock.tables = tables; return true; } catch { return false; }
+    try { const kept = JSON.parse(stored(STORE) || 'null'); if (!kept || !kept.tables || !kept.tables.trees || !kept.tables.day_buckets || !kept.tables.shelf_items) return false; n = kept.n || 0; tables = kept.tables; Object.keys(seed()).forEach((k) => { if (!tables[k]) tables[k] = []; }); window.__mock.tables = tables; return true; } catch { return false; }
   }
   // Two believable trees with stages, on top of the plain seed: a driveway trailer (cards that wait on cards, a
   // card that needs a milestone, a project on hold behind a card) and a business tree with a cleared first
@@ -190,6 +191,61 @@
       day(0, { focus: ['t3', 't2', 't4'], buckets: { of: { t3: 'bk2', t2: 'bk2', t4: 'bk3' }, ticked: [], skipped: {} } }),
     );
     const t4 = tables.tasks.find((x) => x.id === 't4'); if (t4) t4.planned_at = at(0, 9);
+  }
+
+  // A believable shelf, on top of the plain seed (and of the two fixtures above, when they are there): a few
+  // books, beakers and businesses, some with a project and some just an idea, one beaker that went quiet seven
+  // weeks ago, answers given and missing, places for files on two devices, people on one project, and a
+  // history of moves. The suites start from the plain seed and add what they need.
+  function demoShelf() {
+    const stamp = (days, hour) => ({ created_at: at(days, hour), updated_at: at(days, hour) });
+    const T = (o) => ({ ...DEFAULTS.tasks(), user_id: uid, in_inbox: false, sort: 0, ...stamp(-40), ...o });
+    const P = (o) => ({ ...DEFAULTS.projects(), user_id: uid, sort: tables.projects.length, ...stamp(-200), ...o });
+    tables.projects.push(
+      P({ id: 'pz1', name: 'Pipe-sizing calculator', folder_id: 'f1', purpose: 'Every estimate sized in a minute, on the truck, without the code book', build_cost: 'About 40 evenings, and the fixture-unit tables typed in by hand', outcome: 'Jodi sizes a house from her phone', folder_path: '~/Code/pipe-sizing', notes: 'Started as a spreadsheet. The spreadsheet is still the test.' }),
+      P({ id: 'pz2', name: 'Rainwater tank kits', folder_id: 'f1', notes: 'Two tanks in the yard. First-flush diverter still leaks.' }),
+    );
+    tables.projects.forEach(reviewSchedule);
+    const p1 = tables.projects.find((x) => x.id === 'p1');
+    if (p1) Object.assign(p1, { purpose: 'Steady work for both crews, and Fridays off', build_cost: 'My weekdays, the van payments, and a second licensed plumber by spring', folder_path: p1.folder_path || '~/_SYNC/Click Plumbing' });
+    const p2 = tables.projects.find((x) => x.id === 'p2');
+    if (p2) Object.assign(p2, { purpose: 'Nobody has to guess what I wanted' });
+    tables.tasks.push(
+      T({ id: 'tz1', project_id: 'pz1', title: 'Type in the fixture-unit table', completed_at: at(-19, 20), ...stamp(-30) }),
+      T({ id: 'tz2', project_id: 'pz1', title: 'Size a branch from fixture units', completed_at: at(-11, 21), ...stamp(-25) }),
+      T({ id: 'tz3', project_id: 'pz1', title: 'Check three houses against the spreadsheet', completed_at: at(-4, 19), ...stamp(-12) }),
+      T({ id: 'tz4', project_id: 'pz1', title: 'Make it work on a phone', completed_at: at(-1, 22), ...stamp(-6) }),
+      T({ id: 'tz5', project_id: 'pz1', title: 'Add gas pipe sizing', sort: 1, ...stamp(-1, 22) }),
+      T({ id: 'tz6', project_id: 'pz1', title: 'Ask Jodi to try it on the Hendricks job', sort: 2, ...stamp(-4) }),
+      T({ id: 'tz7', project_id: 'pz2', title: 'Plumb the second tank', completed_at: at(-47, 16), ...stamp(-60) }),
+      T({ id: 'tz8', project_id: 'pz2', title: 'Fix the first-flush diverter', sort: 1, ...stamp(-52) }),
+      T({ id: 'tz9', project_id: 'pz2', title: 'Price a kit: tank, pump, filter', sort: 2, ...stamp(-52) }),
+    );
+    // The trailer is a beaker that is moving: it needs a card finished lately whether or not the day's fixture is there.
+    if (tables.projects.some((x) => x.id === 'p3') && !tables.tasks.some((x) => x.project_id === 'p3' && x.completed_at && x.completed_at > at(-13, 0))) tables.tasks.push(T({ id: 'tz10', project_id: 'p3', title: 'Rewire the trailer lights', completed_at: at(-3, 18), ...stamp(-9) }));
+    const people = [['pe1', 'Jodi Reyes', 'office'], ['pe2', 'Hiro Tanaka', 'supplier'], ['pe3', 'Dale Whitcomb', 'crew lead']];
+    people.forEach(([pid, name, role], i) => {
+      if (!tables.people.some((x) => x.id === pid)) tables.people.push({ ...DEFAULTS.people(), id: pid, user_id: uid, name, sort: i, ...stamp(-90) });
+      if (!tables.project_people.some((x) => x.person_id === pid && x.project_id === 'p1')) tables.project_people.push({ ...DEFAULTS.project_people(), id: id(), user_id: uid, project_id: 'p1', person_id: pid, role, ...stamp(-90) });
+    });
+    tables.project_people.push({ ...DEFAULTS.project_people(), id: id(), user_id: uid, project_id: 'pz1', person_id: 'pe1', role: 'first user', ...stamp(-20) });
+    if (!tables.user_settings.length) tables.user_settings.push({ ...DEFAULTS.user_settings(), id: id(), user_id: uid, todo_folder: '~/_SYNC/_Todo', ...stamp(-90) });
+    // An item and its dated lines: [days ago, kind, from, to, note].
+    const item = (iid, o, lines, files = []) => {
+      const first = lines[0];
+      tables.shelf_items.push({ ...DEFAULTS.shelf_items(), id: iid, user_id: uid, sort: tables.shelf_items.length, ...stamp(first[0]), ...o });
+      lines.forEach(([days, kind, from, to, note]) => tables.shelf_log.push({ ...DEFAULTS.shelf_log(), id: id(), user_id: uid, item_id: iid, kind, from_shape: from || null, to_shape: to || null, note: note || '', at: at(days, 16), ...stamp(days, 16) }));
+      files.forEach(([device, path], i) => tables.shelf_files.push({ ...DEFAULTS.shelf_files(), id: id(), user_id: uid, item_id: iid, device, path, sort: i, ...stamp(first[0]) }));
+    };
+    item('sh1', { shape: 'business', project_id: 'p1', name: 'Click Plumbing' }, [[-700, 'shelved', null, 'beaker'], [-520, 'moved', 'beaker', 'business']], [['Office Mac', '~/_SYNC/Click Plumbing/Jobs'], ['Laptop', '~/Documents/Click Plumbing']]);
+    item('sh2', { shape: 'business', name: 'Frog Pond Holdings', best: 'The lot pays its own taxes and a little more', cost: '', notes: 'EIN letter is in the Inbox.' }, [[-400, 'shelved', null, 'book'], [-260, 'moved', 'book', 'beaker'], [-95, 'moved', 'beaker', 'business'], [-33, 'worked', null, null, 'Renewed the lease with the Hendricks']], [['Office Mac', '~/_SYNC/Frog Pond']]);
+    item('sh3', { shape: 'beaker', project_id: 'pz1', name: 'Pipe-sizing calculator' }, [[-120, 'shelved', null, 'book'], [-38, 'moved', 'book', 'beaker']], [['Laptop', '~/Code/pipe-sizing-notes']]);
+    item('sh4', { shape: 'beaker', project_id: 'p3', name: 'Driveway Trailer' }, [[-64, 'shelved', null, 'book'], [-21, 'moved', 'book', 'beaker']]);
+    item('sh5', { shape: 'beaker', project_id: 'pz2', name: 'Rainwater tank kits' }, [[-150, 'shelved', null, 'book'], [-75, 'moved', 'book', 'beaker']], [['Office Mac', '~/_SYNC/_Todo/Rainwater tank kits']]);
+    item('sh6', { shape: 'book', name: '2 m telescope', best: 'First light on a mirror I ground myself', cost: '', notes: 'Start with a 6-inch. The 2 m is the joke that keeps me reading.' }, [[-48, 'shelved', null, 'book'], [-6, 'worked', null, null, 'Priced mirror blanks: a 6-inch is $90']]);
+    item('sh7', { shape: 'book', name: 'Orbital mechanics', notes: '' }, [[-155, 'shelved', null, 'book'], [-140, 'worked', null, null, 'Chapter 2 of Bate, Mueller and White']]);
+    item('sh8', { shape: 'book', project_id: 'p2', name: 'End of Life Planning' }, [[-30, 'shelved', null, 'book']]);
+    item('sh9', { shape: 'book', name: 'Crew scheduling app', best: '', cost: '', notes: 'Maybe the calculator grows into this.', archived_at: at(-10) }, [[-90, 'shelved', null, 'book'], [-10, 'put_away', 'book', null]]);
   }
 
   // ----- mirrored database rules -----
@@ -487,6 +543,50 @@
   // Mirrors tasks_tree_follow(): moving a task moves its steps.
   function follow(t) { tables.tasks.filter((c) => c.parent_id === t.id).forEach((c) => { if (c.project_id !== t.project_id) { c.project_id = t.project_id; follow(c); } }); }
 
+  // The shelf (books, beakers, businesses): mirrors of the rules its tables would carry (not migrated yet;
+  // see the hand-over notes). An item is a name on one of three shelves, with or without a project; a
+  // project is on the shelf at most once; nothing is deleted (an item is put away). The database, not the
+  // caller, writes the history: putting an item on the shelf, every move to another shelf, putting it away
+  // and bringing it back each leave a dated row in shelf_log, so the app and the Worker cannot forget to.
+  const SHELF_SHAPES = ['book', 'beaker', 'business'];
+  const SHELF_KINDS = ['shelved', 'moved', 'worked', 'put_away', 'brought_back'];
+  function shelfItemGuard(r, before) {
+    if (!SHELF_SHAPES.includes(r.shape)) return 'A shelf item is a book, a beaker or a business.';
+    if (r.project_id) {
+      if (!tables.projects.some((x) => x.id === r.project_id && x.user_id === r.user_id)) return 'That project isn’t yours.';
+      if (!r.archived_at && tables.shelf_items.some((x) => x.id !== r.id && !x.archived_at && x.user_id === r.user_id && x.project_id === r.project_id)) return 'That project is already on the shelf.';
+    } else if (!String(r.name || '').trim()) return 'Something on the shelf needs a name or a project.';
+    if (String(r.name || '').length > 200) return 'A name is 200 characters at most.';
+    if (before && before.user_id !== r.user_id) return 'An item stays with its owner.';
+    return null;
+  }
+  function shelfLogGuard(r, before) {
+    if (!tables.shelf_items.some((x) => x.id === r.item_id && x.user_id === r.user_id)) return 'That shelf item isn’t yours.';
+    if (!SHELF_KINDS.includes(r.kind)) return 'new row for relation "shelf_log" violates check constraint "shelf_log_kind_check"';
+    if (before && (before.item_id !== r.item_id || before.kind !== r.kind)) return 'A line of the shelf’s history stays where it is.';
+    if (!before && r.kind !== 'worked') return 'The shelf writes that line itself.'; // only "worked on it" is written by hand
+    if (new Date(r.at).getTime() > Date.now() + 60000) return 'A line of the shelf’s history can’t be dated in the future.';
+    return null;
+  }
+  function shelfFileGuard(r, before) {
+    if (!tables.shelf_items.some((x) => x.id === r.item_id && x.user_id === r.user_id)) return 'That shelf item isn’t yours.';
+    if (before && before.item_id !== r.item_id) return 'A place for files stays with its item.';
+    if (!String(r.path || '').trim()) return 'Where are the files? A path is needed.';
+    if (String(r.path).length > 500 || String(r.device || '').length > 60) return 'That is too long.';
+    return null;
+  }
+  const SHELF_GUARDS = { shelf_items: shelfItemGuard, shelf_log: shelfLogGuard, shelf_files: shelfFileGuard };
+  // shelf_items_log (trigger): the dated lines. A session setting (shelf.quiet) lets shelf_unmove take a move back without one.
+  let shelfQuiet = false;
+  function shelfLogs(r, before) {
+    if (shelfQuiet) return;
+    const line = (o) => tables.shelf_log.push({ ...DEFAULTS.shelf_log(), id: id(), user_id: r.user_id, item_id: r.id, created_at: now(), updated_at: now(), at: now(), ...o });
+    if (!before) { line({ kind: 'shelved', to_shape: r.shape }); return; }
+    if (before.shape !== r.shape) line({ kind: 'moved', from_shape: before.shape, to_shape: r.shape });
+    if (r.archived_at && !before.archived_at) line({ kind: 'put_away', from_shape: r.shape });
+    if (!r.archived_at && before.archived_at) line({ kind: 'brought_back', to_shape: r.shape });
+  }
+
   // Column defaults the real database fills in (and returns) on insert.
   const DEFAULTS = {
     pairing_codes: () => ({ expires_at: new Date(Date.now() + 600000).toISOString(), used_at: null, token_id: null, computer: null }), // the database sets the ten minutes (pairing_codes_fresh)
@@ -495,7 +595,7 @@
       energy: null, daily: null, waiting_on: null, delegated_at: null, follow_up_at: null, agenda_for: null, tickler: false, reference_id: null, gain: '', gain_cost: '', gain_by: null, gain_met: null, clarify_skips: 0, reading_type: null, reading_state: null, reading_url: null, reading_notes_done: false, important: null, folder_path: null, source_link: null }),
     projects: () => ({ folder_id: null, folder_path: null, notes: '', status: 'active', kind: 'parallel', complete_with_last: false, flagged: false, review_every_days: 7,
       review_every: 1, review_unit: 'week', last_reviewed_at: null, completed_at: null, defer_at: null, planned_at: null, due_at: null, estimate_minutes: null,
-      place_id: null, location_trigger: null, location_radius_m: null, next_review_at: null, repeat_rule: null, outcome: '', area_id: null, goal_id: null, purpose: '', purpose_by: null, principles: '', plan: null }),
+      place_id: null, location_trigger: null, location_radius_m: null, next_review_at: null, repeat_rule: null, outcome: '', build_cost: '', area_id: null, goal_id: null, purpose: '', purpose_by: null, principles: '', plan: null }),
     folders: () => ({ archived_at: null }),
     tags: () => ({ parent_id: null, status: 'active', place_id: null, location_trigger: null, location_radius_m: null }),
     places: () => ({ address: '', google_place_id: null, radius_m: 402, notes: '', archived_at: null }),
@@ -516,6 +616,9 @@
     trees: () => ({ gate: 'none', from_kind: null, from_id: null, archived_at: null }),
     tree_stages: () => ({ archived_at: null }),
     tree_items: () => ({ row: 0, archived_at: null }),
+    shelf_items: () => ({ shape: 'book', project_id: null, name: '', best: '', cost: '', notes: '', archived_at: null }),
+    shelf_log: () => ({ kind: 'worked', from_shape: null, to_shape: null, note: '', at: now(), archived_at: null }),
+    shelf_files: () => ({ device: '', path: '', archived_at: null }),
     goals: () => ({ kind: 'goal', why: '', area_id: null, target_date: null, status: 'active', achieved_at: null, review_every_days: 30, last_reviewed_at: null, sort: 0 }),
     weekly_reviews: () => ({ started_at: new Date().toISOString(), completed_at: null, abandoned_at: null, steps: {}, stats: {} }),
     project_templates: () => ({ icon: '📋', folder_id: null, schedule: null, next_run_at: null, last_run_at: null, sort: 0, archived_at: null }),
@@ -528,7 +631,7 @@
     reference_items: () => ({ body: '', topic: '', secret_value: null, project_id: null, archived_at: null }),
     attachments: () => ({ task_id: null, project_id: null, reference_id: null, size: 0, mime: 'application/octet-stream', archived_at: null }),
   };
-  const NO_DELETE = { pairing_codes: 'pairing_codes are archived, not deleted.', tree_links: 'links are archived, not deleted.', trees: 'trees are put away, not deleted.', tree_stages: 'stages are put away, not deleted.', tree_items: 'a place on a tree is archived, not deleted.', daily_ticks: 'ticks are kept.', daily_reviews: 'daily reviews are kept.', day_buckets: 'buckets are put away, not deleted.', day_bucket_lines: 'lines are put away, not deleted.', checklists: 'checklists are archived, not deleted.', checklist_runs: 'runs are kept.', areas: 'areas are archived, not deleted.', goals: 'goals are achieved or dropped, not deleted.', weekly_reviews: 'reviews are kept.', people: 'people are archived, not deleted.', people_groups: 'groups are archived, not deleted.', task_contacts: 'contacts are kept, not deleted.', reference_items: 'reference items are archived, not deleted.', calendars: 'calendars are archived, not deleted.', events: 'events are archived, not deleted.', project_templates: 'templates are archived, not deleted.', imports: 'imports are kept.', perspectives: 'perspectives are archived, not deleted.', attachments: 'attachments are archived, not deleted.', places: 'places are archived, not deleted.', tasks: 'tasks are archived, not deleted.', projects: 'projects are archived, not deleted.', folders: 'folders are archived, not deleted.' };
+  const NO_DELETE = { shelf_items: 'what is on the shelf is put away, not deleted.', shelf_log: 'the shelf’s history is kept.', shelf_files: 'a place for files is put away, not deleted.', pairing_codes: 'pairing_codes are archived, not deleted.', tree_links: 'links are archived, not deleted.', trees: 'trees are put away, not deleted.', tree_stages: 'stages are put away, not deleted.', tree_items: 'a place on a tree is archived, not deleted.', daily_ticks: 'ticks are kept.', daily_reviews: 'daily reviews are kept.', day_buckets: 'buckets are put away, not deleted.', day_bucket_lines: 'lines are put away, not deleted.', checklists: 'checklists are archived, not deleted.', checklist_runs: 'runs are kept.', areas: 'areas are archived, not deleted.', goals: 'goals are achieved or dropped, not deleted.', weekly_reviews: 'reviews are kept.', people: 'people are archived, not deleted.', people_groups: 'groups are archived, not deleted.', task_contacts: 'contacts are kept, not deleted.', reference_items: 'reference items are archived, not deleted.', calendars: 'calendars are archived, not deleted.', events: 'events are archived, not deleted.', project_templates: 'templates are archived, not deleted.', imports: 'imports are kept.', perspectives: 'perspectives are archived, not deleted.', attachments: 'attachments are archived, not deleted.', places: 'places are archived, not deleted.', tasks: 'tasks are archived, not deleted.', projects: 'projects are archived, not deleted.', folders: 'folders are archived, not deleted.' };
 
   // ----- PostgREST-ish filter parsing for .or() strings -----
   function splitTop(s) {
@@ -578,10 +681,11 @@
         if (table === 'trees') { for (const r of add) { const err = treeGuardRow(r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'tree_stages') { for (const r of add) { const err = stageGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'tree_items') { for (const r of add) { const err = treeItemGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
+        if (SHELF_GUARDS[table]) { for (const r of add) { const err = SHELF_GUARDS[table](r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'task_contacts') { for (const r of add) { const err = contactGuard(r, null); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'goals') { for (const r of add) { if (!['goal', 'milestone', 'destination'].includes(r.kind)) return { data: null, error: { message: 'new row for relation "goals" violates check constraint' } }; } }
         rows.push(...add);
-        add.forEach((r) => { if (table === 'projects') { reviewSchedule(r); projectStatusChange(r, null); } if (table === 'tasks') taskRules(r, null); if (table === 'notifications') { fireAt(r); history(r, 'notification', null, { kind: r.kind, offset_minutes: r.offset_minutes, at: r.at }); } if (table === 'task_contacts') firstAsk(r, null); });
+        add.forEach((r) => { if (table === 'shelf_items') shelfLogs(r, null); if (table === 'projects') { reviewSchedule(r); projectStatusChange(r, null); } if (table === 'tasks') taskRules(r, null); if (table === 'notifications') { fireAt(r); history(r, 'notification', null, { kind: r.kind, offset_minutes: r.offset_minutes, at: r.at }); } if (table === 'task_contacts') firstAsk(r, null); });
         return { data: add.map(copy), error: null };
       }
       if (st.op === 'update') {
@@ -596,12 +700,14 @@
         if (table === 'trees') { for (const r of hit) { const err = treeGuardRow({ ...r, ...st.payload }); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'tree_stages') { for (const r of hit) { const err = stageGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'tree_items') { for (const r of hit) { const err = treeItemGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
+        if (SHELF_GUARDS[table]) { for (const r of hit) { const err = SHELF_GUARDS[table]({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
         if (table === 'task_contacts') { for (const r of hit) { const err = contactGuard({ ...r, ...st.payload }, r); if (err) return { data: null, error: { message: err } }; } }
         hit.forEach((r) => {
           const before = { ...r };
           Object.assign(r, st.payload, { updated_at: now() });
           if (table === 'user_settings') ['purpose', 'vision'].forEach((k) => { if (r[`${k}_read_at`] && r[`${k}_read_at`] !== before[`${k}_read_at`]) r[k] = String(r[k] || '').replace(/^([ \t]*(?:[-*][ \t]+)?)\[[xX]\]/gm, '$1[ ]'); }); // mirrors user_settings_read_clears (20261102000001)
           if (table === 'projects') { reviewSchedule(r, before); projectStatusChange(r, before.status); }
+          if (table === 'shelf_items') shelfLogs(r, before);
           if (table === 'day_buckets' && r.six && !before.six) tables.day_buckets.forEach((x) => { if (x.id !== r.id && x.user_id === r.user_id) x.six = false; }); // one bucket takes Six's cards
           if (table === 'people_groups' && r.archived_at && !before.archived_at) tables.people.forEach((p) => { if (p.group_id === r.id) p.group_id = null; }); // people_groups_archive
           if (table === 'tasks') taskRules(r, before);
@@ -651,11 +757,12 @@
   const user = { id: uid, email: 'test@localhost' };
   window.__mock = { reset, get tables() { return tables; }, set tables(v) { tables = v; },
     demoTrees: () => { demoTrees(); }, // the trees fixture, on top of whatever the tables hold
+    demoShelf: () => { demoShelf(); }, // the shelf fixture, on top of whatever the tables hold
     demoDay: () => { demoDay(); }, // the day-buckets fixture, on top of whatever the tables hold (a suite calls it after reset)
     get shiftDays() { return shiftMs / 86400000; },
     jump(days) { if (saveT) clearTimeout(saveT); saveNow(); try { const to = shiftDays + days; if (to) localStorage.setItem(SHIFT, String(to)); else localStorage.removeItem(SHIFT); } catch { /* ignore */ } location.reload(); },
     startOver() { keeping = false; try { localStorage.removeItem(STORE); localStorage.removeItem(SHIFT); } catch { /* ignore */ } location.reload(); } };
-  if (!restore()) { reset(); demoTrees(); demoDay(); }
+  if (!restore()) { reset(); demoTrees(); demoDay(); demoShelf(); }
   keeping = true; saveNow();
   window.supabase = {
     createClient: () => ({
@@ -901,6 +1008,30 @@
         // Mirrors reading_set() / slipbox_from_task() (migration 20261017000001).
         const guessType = (s) => (/\b(watch|video|youtube|film|movie|documentary)\b/i.test(s) ? 'video' : /\b(listen|podcast|episode|audiobook)\b/i.test(s) ? 'podcast' : /\b(book|novel)\b|archive\.org/i.test(s) ? 'book' : /https?:\/\//i.test(s) ? 'article' : /^\s*read\b/i.test(s) ? 'book' : 'other');
         const somedayOf = (create) => { let g = tables.tags.find((x) => !x.parent_id && /^someday/i.test(x.name)); if (!g && create) { g = { ...DEFAULTS.tags(), id: id(), user_id: uid, name: 'Someday', status: 'on_hold', sort: 0, created_at: now() }; tables.tags.push(g); } return g; };
+        // The shelf: what was done lately in each project that is on it, in one read (shelf_activity, to be written:
+        // the app holds only the last day of finished cards). last_done and last_added look back as far as there is.
+        if (name === 'shelf_activity') {
+          const on = new Set(tables.shelf_items.filter((x) => x.user_id === uid && !x.archived_at && x.project_id).map((x) => x.project_id));
+          const by = new Map([...on].map((pid) => [pid, { project_id: pid, last_done: null, done_recent: 0, last_added: null, open: 0 }]));
+          tables.tasks.filter((x) => x.user_id === uid && on.has(x.project_id) && !x.daily).forEach((x) => {
+            const r = by.get(x.project_id);
+            if (x.completed_at) { if (!r.last_done || x.completed_at > r.last_done) r.last_done = x.completed_at; if (x.completed_at >= args.recent) r.done_recent += 1; }
+            else if (!x.dropped_at) r.open += 1;
+            if (!x.dropped_at && (!r.last_added || x.created_at > r.last_added)) r.last_added = x.created_at;
+          });
+          return { data: [...by.values()], error: null };
+        }
+        // shelf_unmove: take the latest move of an item back (a slip), without a new line: the move's line is archived.
+        if (name === 'shelf_unmove') {
+          const l = tables.shelf_log.find((x) => x.id === args.p_log && x.user_id === uid && x.kind === 'moved' && !x.archived_at);
+          const it = l && tables.shelf_items.find((x) => x.id === l.item_id);
+          if (!it) return { data: null, error: { message: 'That move isn’t there to take back.' } };
+          const later = tables.shelf_log.some((x) => x.item_id === it.id && x.kind === 'moved' && !x.archived_at && x.at > l.at);
+          if (later || it.shape !== l.to_shape) return { data: null, error: { message: 'It has moved again since.' } };
+          shelfQuiet = true; it.shape = l.from_shape; it.updated_at = now(); shelfQuiet = false;
+          l.archived_at = now(); l.updated_at = now();
+          return { data: JSON.parse(JSON.stringify(it)), error: null };
+        }
         if (name === 'tree_activity') { // mirrors tree_activity (20261105000001)
           const by = new Map();
           tables.tasks.filter((x) => x.user_id === uid && x.project_id && ((x.completed_at && x.completed_at >= args.since) || (!x.completed_at && !x.dropped_at))).forEach((x) => { const r = by.get(x.project_id) || { project_id: x.project_id, done: 0, last: null, open: 0 }; if (x.completed_at) { r.done += 1; if (!r.last || x.completed_at > r.last) r.last = x.completed_at; } else r.open += 1; by.set(x.project_id, r); });

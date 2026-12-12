@@ -1,5 +1,5 @@
 // What do I gain? The field under an action's title (and a project's, where it is the Purpose), with the
-// optional "…and if I don't?" line, Keep for Claude's suggestions, and the offer to move a fresh capture
+// optional "…and if I don't?" line (a project's is "…and what does it cost to build?", the Shelf's second question), Keep for Claude's suggestions, and the offer to move a fresh capture
 // to the project its gain points at. Shared logic lives in ../gain.js.
 import { db, app, sb, run, syncRow, esc, byId, toast, $ } from '../state.js';
 import { gainOf, placeFor } from '../gain.js';
@@ -17,7 +17,8 @@ export function gainFieldHtml(t, kind = 'task') {
     ${suggested ? '<p class="gain-sug" data-gain-sug><span class="chip sug">Claude suggested</span> <button type="button" class="link-btn" data-gain-keep>Keep</button> <span class="hint">or edit it</span></p>' : ''}
     ${inherited ? `<p class="hint gain-inherit">Project’s gain: <span class="gain-text">${esc(inherited.text)}</span></p>` : ''}
     ${kind === 'task' ? `<details class="gain-cost" ${t.gain_cost ? 'open' : ''}><summary>…and if I don’t?</summary>
-      <textarea name="gain_cost" rows="1" maxlength="500" placeholder="The crew sits idle a week">${esc(t.gain_cost || '')}</textarea></details>` : ''}
+      <textarea name="gain_cost" rows="1" maxlength="500" placeholder="The crew sits idle a week">${esc(t.gain_cost || '')}</textarea></details>` : `<details class="gain-cost" ${t.build_cost ? 'open' : ''}><summary>…and what does it cost to build?</summary>
+      <textarea name="build_cost" rows="1" maxlength="500" placeholder="About 40 evenings, and $600 of parts" aria-label="What it costs to build">${esc(t.build_cost || '')}</textarea></details>`}
   </div>`;
 }
 
@@ -35,6 +36,7 @@ export function wireGainField(form, t, kind = 'task', onChange = () => {}) {
     const text = String(box.value || '').trim().slice(0, 500);
     const out = { [name]: text, [by]: !kept && t[by] === 'agent' && text === (t[name] || '') ? 'agent' : null };
     if (kind === 'task') out.gain_cost = String(form.elements.gain_cost.value || '').trim().slice(0, 500);
+    else if (form.elements.build_cost) out.build_cost = String(form.elements.build_cost.value || '').trim().slice(0, 500); // the Shelf's second question; the same field
     return out;
   };
 }

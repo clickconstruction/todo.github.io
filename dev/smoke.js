@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -65,6 +65,131 @@ export async function run({ only } = {}) {
   const failed = results.filter((r) => !r.ok);
   console.log(`smoke: ${results.length - failed.length}/${results.length} passed`, failed);
   return { passed: results.length - failed.length, total: results.length, failed, results };
+}
+
+// The shelf (books, beakers, businesses; mock only so far): the rules in js/shelf-rules.js, then the page on
+// the mock's fixture (__mock.demoShelf): recency and dust, the item's sheet, a move with its dated line and
+// Undo, places for files, and the rules the database would hold (one item per project, nothing deleted).
+async function shelf(check) {
+  const R = await import('/js/shelf-rules.js');
+  const DAY = 86400000;
+  const now = new Date(2026, 5, 15, 10).getTime();
+  const ago = (d) => new Date(now - d * DAY).toISOString();
+  check('rules: how long ago, in words', [0, 1, 5, 21, 130, 400].map((d) => R.agoWords(ago(d), now)).join('|') === 'today|yesterday|5 days ago|3 weeks ago|4 months ago|over a year ago' && R.spanWords(ago(45), now) === '6 weeks', [0, 1, 5, 21, 130, 400].map((d) => R.agoWords(ago(d), now)).join('|'));
+  const it = { id: 'i1', shape: 'beaker', project_id: 'p', created_at: ago(90) };
+  const log = [{ id: 'l1', item_id: 'i1', kind: 'shelved', to_shape: 'book', at: ago(90) }, { id: 'l2', item_id: 'i1', kind: 'moved', from_shape: 'book', to_shape: 'beaker', at: ago(40) }, { id: 'l3', item_id: 'i1', kind: 'worked', note: 'Bench test', at: ago(20) }, { id: 'l4', item_id: 'i1', kind: 'worked', note: 'a slip', at: ago(1), archived_at: ago(1) }, { id: 'l5', item_id: 'other', kind: 'worked', at: ago(0) }];
+  let last = R.lastWorked(it, { activity: { last_done: ago(30), last_added: ago(25), done_recent: 1, open: 2 }, log });
+  check('rules: last worked on is the latest of a finished card, an added card, logged progress and a move', last.what === 'worked' && last.at === ago(20) && last.note === 'Bench test', JSON.stringify(last));
+  last = R.lastWorked(it, { activity: { last_done: ago(3), last_added: ago(25) }, log });
+  check('rules: a finished card counts, an archived line and another item’s lines do not', last.what === 'done' && last.at === ago(3) && R.whatWords(last) === 'a card finished', JSON.stringify(last));
+  last = R.lastWorked({ id: 'i2', shape: 'book', created_at: ago(70) }, { log: [{ id: 'm1', item_id: 'i2', kind: 'shelved', to_shape: 'book', at: ago(70) }] });
+  check('rules: putting it on the shelf is not work; quiet is then counted from that day', last.at === null && last.since === ago(70) && R.dustOf({ shape: 'book' }, last, now).dusty && R.dustOf({ shape: 'book' }, last, now).days === 70, JSON.stringify(last));
+  const quiet = (shape, d) => R.dustOf({ shape }, { since: ago(d) }, now).dusty;
+  check('rules: dust is two weeks for a beaker, a month for a business, two for a book; never for what is put away', !quiet('beaker', 13) && quiet('beaker', 14) && !quiet('business', 29) && quiet('business', 30) && !quiet('book', 59) && quiet('book', 60) && !R.dustOf({ shape: 'beaker', archived_at: ago(1) }, { since: ago(99) }, now).dusty);
+  check('rules: the two questions are the project’s own fields when it has one, the item’s when it has none', R.questionsOpen({ best: 'x', cost: '' }, null) === 1 && R.questionsOpen({ best: 'x', cost: 'y' }, { purpose: '', build_cost: '' }) === 2 && R.questionsOpen({}, { purpose: 'a', build_cost: 'b' }) === 0 && R.QUESTIONS.map((q) => q.project).join() === 'purpose,build_cost');
+  const order = R.sortShelf([{ n: 'never-old', last: { at: null, shelved: ago(50) } }, { n: 'old', last: { at: ago(30), shelved: ago(60) } }, { n: 'never-new', last: { at: null, shelved: ago(2) } }, { n: 'new', last: { at: ago(1), shelved: ago(80) } }]).map((r) => r.n).join();
+  check('rules: a shelf reads most recently worked on first, then what was never worked on, newest first', order === 'new,old,never-new,never-old', order);
+  check('rules: since when it has been on its shelf, and the shelves in order', R.sinceOf(it, log) === ago(40) && R.nextShape('book') === 'beaker' && R.nextShape('business') === null && R.prevShape('book') === null && R.lineWords(log[1]) === 'Became a beaker (was a book)');
+  check('rules: a dropped folder gives only its name: the path is proposed under the _Todo folder, or not at all', R.proposePath('pipe-sizing', '~/_SYNC/_Todo/') === '~/_SYNC/_Todo/pipe-sizing' && R.proposePath('pipe-sizing', '') === '' && R.cleanFolderName(' a/b:c ') === 'a b c');
+  check('rules: a real path is read from a file: link or pasted text, never from a bare name or a browser’s opaque link', R.pathFromText('file:///Users/me/My%20Stuff/kiln/') === '/Users/me/My Stuff/kiln' && R.pathFromText('~/Code/x/') === '~/Code/x' && R.pathFromText('pipe-sizing') === '' && R.pathFromText('file:///.file/id=6571367.123') === '' && R.lastSegment('/a/b/c/') === 'c');
+  const day = (t) => { const r = R.readDay(t, now); return r ? R.dayText(r) : null; };
+  check('rules: a day typed by hand is read (a year, a month, a date), never one in the future', day('2019') === '2019-01-01' && day('March 2024') === '2024-03-01' && day('3/15/2024') === '2024-03-15' && day('2025-11-04') === '2025-11-04' && day('Dec 25') === '2025-12-25' && day('yesterday') === '2026-06-14' && day('2027') === null && day('Feb 31 2024') === null && day('soon') === null, ['2019', 'March 2024', '3/15/2024', 'Dec 25', 'yesterday', '2027'].map(day).join('|'));
+
+  // ----- the page -----
+  const { app, db } = await import('/js/state.js');
+  const { loadAll } = await import('/js/data.js');
+  const until = async (fn, ms = 3000) => { for (let i = 0; i < ms / 50 && !fn(); i++) await wait(50); return fn(); };
+  const t = T();
+  const tile = (id) => $(`.sf-tile[data-id="${id}"]`);
+  const names = (shape) => $$(`[data-sf-shelf="${shape}"] .sf-name`).map((e) => e.textContent).join('|');
+  const type = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+  const sheet = () => $('#sheet form.sf-item');
+  try { localStorage.removeItem('todo.device.name'); } catch { /* ignore */ }
+  app.shelf = null;
+  await go('#shelf');
+  check('an empty shelf says what it is for and offers the three shelves', $$('[data-sf-shelf]').map((e) => e.dataset.sfShelf).join() === 'book,beaker,business' && has('#view', 'put something on it') && !$('.sf-tile') && !!$('a[data-nav="shelf"]'), text('.sf-sub'));
+  window.__mock.demoShelf();
+  await loadAll();
+  await go('#inbox'); await go('#shelf'); // the hash has to change for the page to draw again
+  await until(() => tile('sh3') && !$('.sf-wait'));
+  check('the fixture: three shelves, each most recently worked on first', names('book') === '2 m telescope|End of Life Planning|Orbital mechanics' && names('beaker').startsWith('Pipe-sizing calculator|') && names('beaker').endsWith('|Rainwater tank kits') && names('business') === 'Click Plumbing|Frog Pond Holdings', `${names('book')} / ${names('beaker')} / ${names('business')}`);
+  check('a tile says when it was last worked on and what happened lately', has('.sf-tile[data-id="sh3"]', 'pipe-sizing calculator', 'yesterday', '4 cards done this month') && /Beaker: shelf 2 of 3/.test(tile('sh3').innerHTML), text('.sf-tile[data-id="sh3"]'));
+  check('a quiet one reads gathering dust, in words and not by colour alone; an idea can gather dust too', tile('sh5').classList.contains('dusty') && has('.sf-tile[data-id="sh5"]', 'gathering dust · 6 weeks') && !!$('.sf-web', tile('sh5')) && tile('sh7').classList.contains('dusty') && !tile('sh3').classList.contains('dusty') && has('.sf-sub', '3 gathering dust'), text('.sf-tile[data-id="sh5"]'));
+  check('a tile marks questions that are still open', has('.sf-tile[data-id="sh5"]', '2 questions open') && has('.sf-tile[data-id="sh6"]', '1 question open') && !$('.sf-q', tile('sh3')));
+  check('what was put away is not on a shelf, and is still kept', !tile('sh9') && has('.sf-sub', '1 put away') && t.shelf_items.some((i) => i.id === 'sh9' && i.archived_at));
+
+  // an idea with no project: its own answers, saved as typed
+  tile('sh6').click(); await until(() => sheet());
+  check('an idea’s sheet: the three shelves with its own pressed, the two questions, and a project to attach later', $('.sf-stage-btn.on', sheet()).dataset.move === 'book' && $$('.sf-stage-btn', sheet()).length === 3 && has('#sheet', 'if i build this, what is the best possible outcome?', 'if i try to build this, what does it cost?', 'attach a project', 'nothing is uploaded') && !!$('[data-make]', sheet()), text('#sheet').slice(0, 120));
+  type(sheet().elements.cost, 'A winter of evenings and $90 for the blank');
+  await until(() => t.shelf_items.find((i) => i.id === 'sh6').cost.startsWith('A winter'), 2000);
+  check('an answer saves as it is typed, on the item, and the tile’s mark goes', t.shelf_items.find((i) => i.id === 'sh6').cost === 'A winter of evenings and $90 for the blank' && !$('.sf-q-open', sheet()) && !$('.sf-q', tile('sh6')), t.shelf_items.find((i) => i.id === 'sh6').cost);
+  // a move: deliberate, dated by the database, and undoable without deleting anything
+  $('[data-move="beaker"]', sheet()).click();
+  await until(() => $('.sf-flash [data-undo]', sheet()));
+  let moves = t.shelf_log.filter((l) => l.item_id === 'sh6' && l.kind === 'moved');
+  check('the Beaker button moves it and the database writes the dated line', t.shelf_items.find((i) => i.id === 'sh6').shape === 'beaker' && moves.length === 1 && moves[0].from_shape === 'book' && moves[0].to_shape === 'beaker' && has('#sheet [data-part=history]', 'became a beaker (was a book)') && names('beaker').startsWith('2 m telescope|'), names('beaker'));
+  $('.sf-flash [data-undo]', sheet()).click();
+  await until(() => t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && !has('#sheet [data-part=history]', 'became a beaker'));
+  moves =t.shelf_log.filter((l) => l.item_id === 'sh6' && l.kind === 'moved');
+  check('Undo puts it back and archives the line: nothing is deleted', t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && moves.length === 1 && !!moves[0].archived_at && !has('#sheet [data-part=history]', 'became a beaker'));
+  // a place for its files, typed
+  type(sheet().elements.file_path, 'telescope'); $('[data-file-add]', sheet()).click(); await wait(120);
+  check('a bare name is not a place: a path is asked for', !t.shelf_files.some((f) => f.item_id === 'sh6') && has('#sheet .sf-drop-say', 'only a name'), text('#sheet .sf-drop-say'));
+  type(sheet().elements.file_path, '~/Documents/telescope'); $('[data-file-add]', sheet()).click(); await wait(120);
+  check('a place needs a device, named once on this device', !t.shelf_files.some((f) => f.item_id === 'sh6') && has('#sheet .sf-drop-say', 'which device'), text('#sheet .sf-drop-say'));
+  type(sheet().elements.file_device, 'Test Mac'); $('[data-file-add]', sheet()).click();
+  await until(() => t.shelf_files.some((f) => f.item_id === 'sh6'));
+  check('device · path is written down, and the name stays in this browser', t.shelf_files.some((f) => f.item_id === 'sh6' && f.device === 'Test Mac' && f.path === '~/Documents/telescope') && localStorage.getItem('todo.device.name') === 'Test Mac' && has('#sheet .sf-files', 'test mac', 'telescope'), text('#sheet .sf-files'));
+  // the day of a line, corrected by hand
+  $('#sheet [data-part=history] li:last-child [data-when]').click(); await answer('2019');
+  await until(() => t.shelf_log.some((l) => l.item_id === 'sh6' && l.kind === 'shelved' && l.at.startsWith('2019')));
+  check('the day a line happened can be corrected, and the shelf button follows', t.shelf_log.some((l) => l.item_id === 'sh6' && l.kind === 'shelved' && R.dayText(l.at) === '2019-01-01') && has('#sheet .sf-stage-btn.on', '2019'), text('#sheet .sf-stage-btn.on'));
+  sheet().requestSubmit(); await until(() => !$('#sheet').open);
+
+  // a project on the shelf: the answers are the project's own, not a copy
+  tile('sh3').click(); await until(() => sheet());
+  const pz = t.projects.find((p) => p.id === 'pz1');
+  check('with a project: a link that opens it, its own answers, its people and its folder', $('.sf-proj-link', sheet()).getAttribute('href') === '#project/pz1' && sheet().elements.best.value === pz.purpose && has('#sheet', 'jodi reyes', 'first user', 'project’s folder') && !sheet().elements.name, text('#sheet [data-part=project]'));
+  type(sheet().elements.cost, 'Forty evenings');
+  await until(() => pz.build_cost === 'Forty evenings', 2000);
+  check('the cost answer is saved on the project, and the shelf item holds no copy', pz.build_cost === 'Forty evenings' && !t.shelf_items.find((i) => i.id === 'sh3').cost);
+  sheet().requestSubmit(); await until(() => !$('#sheet').open);
+
+  // putting things on the shelf
+  $('.view-head [data-sf="add"][data-focus="idea"]').click(); await until(() => $('#sheet form.sf-add'));
+  const add = $('#sheet form.sf-add');
+  add.elements.name.value = 'Solar kiln'; add.requestSubmit();
+  await until(() => t.shelf_items.some((i) => i.name === 'Solar kiln'));
+  const kiln = t.shelf_items.find((i) => i.name === 'Solar kiln');
+  check('+ Idea puts a name on the Books shelf with no project, and the database dates it', kiln && kiln.shape === 'book' && !kiln.project_id && t.shelf_log.some((l) => l.item_id === kiln.id && l.kind === 'shelved' && l.to_shape === 'book') && !!tile(kiln.id));
+  const free = db.projects.find((p) => p.status === 'active' && !t.shelf_items.some((i) => i.project_id === p.id));
+  await until(() => $(`#sheet [data-sf-shelve="${free.id}"]`));
+  $(`#sheet [data-sf-shelve="${free.id}"]`).click();
+  await until(() => t.shelf_items.some((i) => i.project_id === free.id));
+  check('a project you already have is shelved in one press, and is then marked as on the shelf', t.shelf_items.filter((i) => i.project_id === free.id).length === 1 && !$(`#sheet [data-sf-shelve="${free.id}"]`) && has('#sheet .sf-add-said', 'is on the shelf as a book'), text('#sheet .sf-add-said'));
+  $('#sheet [data-cancel]').click(); await wait(80);
+  const twice = await window.sb.from('shelf_items').insert({ name: 'again', project_id: free.id, shape: 'beaker' });
+  const gone = await window.sb.from('shelf_items').delete().eq('id', kiln.id);
+  const forged = await window.sb.from('shelf_log').insert({ item_id: kiln.id, kind: 'moved', to_shape: 'business' });
+  check('the database’s rules: a project is on the shelf once, nothing is deleted, and only it writes a move’s line', /already on the shelf/.test((twice.error || {}).message || '') && /put away, not deleted/.test((gone.error || {}).message || '') && /writes that line itself/.test((forged.error || {}).message || '') && t.shelf_items.some((i) => i.id === kiln.id), `${(twice.error || {}).message} | ${(gone.error || {}).message} | ${(forged.error || {}).message}`);
+  // put away, bring back
+  const count = t.shelf_items.length;
+  tile(kiln.id).click(); await until(() => sheet());
+  $('[data-put-away]', sheet()).click();
+  await until(() => !tile(kiln.id));
+  check('Put away takes it off the shelf and keeps it', !tile(kiln.id) && !!t.shelf_items.find((i) => i.id === kiln.id).archived_at && t.shelf_items.length === count && t.shelf_log.some((l) => l.item_id === kiln.id && l.kind === 'put_away'));
+  $('[data-sf="toggle-away"]').click(); await wait(80);
+  $(`[data-sf="bring-back"][data-id="${kiln.id}"]`).click();
+  await until(() => tile(kiln.id));
+  check('Bring back puts it on its shelf again', !!tile(kiln.id) && !t.shelf_items.find((i) => i.id === kiln.id).archived_at && t.shelf_log.some((l) => l.item_id === kiln.id && l.kind === 'brought_back'));
+
+  // the project's own page knows it is on the shelf, and its editor holds the same cost
+  await go('#project/pz1');
+  check('a shelved project says so on its own page, with a way to the shelf', !!$('#view .sf-chip[data-sf="open"]') && has('#view .sf-chip', 'beaker on the shelf'), text('#view .project-props'));
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  try { localStorage.removeItem('todo.device.name'); } catch { /* ignore */ }
+  app.shelf = null;
 }
 
 // Day buckets: the gate's rules (js/bucket-rules.js), then a day tried by hand on the mock's fixture: the gauge

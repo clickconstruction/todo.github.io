@@ -85,6 +85,14 @@ export async function loadAll() {
     soft(sb.from('tree_items').select('*').is('archived_at', null)),
   ]);
   Object.assign(db, { trees, treeStages, treeItems });
+  // The shelf (books, beakers, businesses; js/shelf.js): read softly too, so a database without its tables has an empty shelf.
+  const [shelfItems, shelfLog, shelfFiles] = await Promise.all([
+    soft(sb.from('shelf_items').select('*').order('sort')),
+    soft(sb.from('shelf_log').select('*').is('archived_at', null)),
+    soft(sb.from('shelf_files').select('*').is('archived_at', null)),
+  ]);
+  Object.assign(db, { shelfItems, shelfLog, shelfFiles });
+  app.shelfActivity = null; // what was done lately is read again when the shelf is next drawn
   const cards = [...new Set([...treeLinks.filter((l) => l.requires_kind === 'task' && l.requires_id).map((l) => l.requires_id), ...treeLinks.filter((l) => l.node_kind === 'task').map((l) => l.node_id),
     ...treeItems.filter((x) => x.item_kind === 'task').map((x) => x.item_id)].filter((id) => !byId(tasks, id)))];
   db.treeTasks = cards.length ? await run(sb.from('tasks').select('*').in('id', cards.slice(0, 1000))) : [];

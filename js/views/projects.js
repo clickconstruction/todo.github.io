@@ -11,6 +11,8 @@ import { templatesSectionHtml } from './templates.js';
 import { folderButton } from '../folders.js';
 import { foldersAbove, foldersInside, nameUnder } from '../folder-tree.js';
 import { projectPeopleHtml } from './gtd.js';
+import { itemOfProject, shapeSvg } from '../shelf.js';
+import { shapeOf } from '../shelf-rules.js';
 
 const isLive = (p) => p.status === 'active' || p.status === 'on_hold';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -176,6 +178,7 @@ export function viewProject(id) {
       ordered.filter((t) => !t.completed_at).length > 1 ? `<button type="button" data-act="toggle-reorder">${app.reorder === p.id ? 'Done reordering' : 'Reorder actions'}</button>` : '',
       `<button type="button" data-focus-here="${p.id}">Focus on this project</button>`,
       `<button type="button" data-save-template="${p.id}">Save as template</button>`,
+      isLive(p) && !itemOfProject(p.id) ? `<button type="button" data-sf="shelve" data-project="${p.id}">Put on the shelf <span class="hint">book, beaker or business</span></button>` : '',
       `<button type="button" data-fr-start="project" data-id="${p.id}" data-title="Full Review · ${esc(p.name)}">Full Review <span class="hint">one card at a time, with Claude</span></button>`,
     ])}</div>
     ${p.template_id && byId(db.templates || [], p.template_id) ? `<p class="view-sub from-template">From the template <a href="#template/${p.template_id}">${esc(byId(db.templates, p.template_id).name)}</a></p>` : ''}
@@ -187,6 +190,7 @@ export function viewProject(id) {
       <span class="chip" title="${esc(PROJECT_KINDS.find(([v]) => v === p.kind)[2])}">${PROJECT_KINDS.find(([v]) => v === p.kind)[1]}</span>
       ${p.complete_with_last ? '<span class="chip" title="Completes when its last action is done">Auto-complete</span>' : ''}
       ${p.flagged ? '<span class="chip flagged-chip" title="Flagged">⚑ Flagged</span>' : ''}
+      ${itemOfProject(p.id) ? `<a class="chip sf-chip" href="#shelf" data-sf="open" data-id="${itemOfProject(p.id).id}" title="On the shelf: open it there">${shapeSvg(itemOfProject(p.id).shape, 14)} ${shapeOf(itemOfProject(p.id).shape).one} on the shelf</a>` : ''}
       ${projectTagsFor(p.id).map((tg) => `<a class="chip" href="#tag/${tg.id}">${esc(tagLabel(tg))}</a>`).join('')}
       ${app.reorder === p.id ? '<button class="btn small primary" data-act="toggle-reorder">Done reordering</button>' : ''}</p>
     ${referenceBox(p)}
