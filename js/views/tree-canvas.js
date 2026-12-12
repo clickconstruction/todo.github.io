@@ -9,7 +9,7 @@
 // (the bar under the canvas, for the keyboard and for phones, where the canvas is a list by stage).
 // A drag is never interrupted: it listens on the window and is put back after a redraw (applyDrag), and this
 // file's own draw() waits for it to end.
-import { db, app, sb, run, esc, byId, toast, openSheet, ask, syncRow, $ } from '../state.js';
+import { db, app, sb, run, esc, byId, toast, openSheet, ask, syncRow, inflight, $ } from '../state.js';
 import { fmtDate } from '../dates.js';
 import { keyOf, live, opensWith, wouldLoop, cardTrouble, cardLockTrouble, stageBoard, placeAt, boardSnap, boardDiff, drawFrom } from '../tree-rules.js';
 import { treeOf, freshTree, cardById, addLink, removeLink, offerHold, achieve, setProject, rowsFor, rowsHtml, words, short, TYPE, hrefOf, treeSummary } from './tree.js';
@@ -40,6 +40,101 @@ function draw() {
 }
 // For a live update (another device, Claude): the same draw, which also waits while a link is being picked.
 export function redrawBoard() { if (S.pick) { S.pending = true; return; } draw(); }
+
+// ---------- changes made elsewhere ----------
+// Claude's trees and tech_tree tools and another device write the same rows. While a tree page is open
+// (#horizons/tree…) they are read again every 20 seconds, and at once when the window comes back to the
+// front: the trees, their stages and places, the links, the waits of the cards they name, and how the goals,
+// projects and cards they name stand now. What was read is drawn by redrawBoard(), never under a drag or a
+// pick (those wait in S.pending), a sheet, a field or a press: it waits and is drawn when that is over.
+// A reading that began before anything was sent from here is thrown away; the next one reads it.
+const LOOK_MS = 20000;
+const W = { timer: null, lookedAt: 0, looking: false, behind: false };
+const onTreePage = () => location.hash.startsWith('#horizons/tree');
+const busyNow = () => {
+  const el = document.activeElement;
+  const typing = !!el && !!el.tagName && (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable) && !(el.closest('dialog') && !el.closest('dialog').open);
+  return typing || !!S.drag || !!document.querySelector('dialog[open]') || !!document.querySelector(':active');
+};
+const quiet = async (q) => { try { const { data, error } = await q; return error ? null : data || []; } catch { return null; } };
+// Rows by id, 150 ids a request (an address has a length); null when any part could not be read.
+const readIn = async (table, col, ids) => {
+  if (!ids.length) return [];
+  const parts = await Promise.all(Array.from({ length: Math.ceil(ids.length / 150) }, (_, i) => quiet(sb.from(table).select('*').in(col, ids.slice(i * 150, i * 150 + 150)))));
+  return parts.some((p) => p === null) ? null : parts.flat();
+};
+// What the tree pages name: the two ends of every live link and every live place.
+function namedIds(links, items) {
+  const out = { goal: new Set(), project: new Set(), task: new Set() };
+  const add = (kind, id) => { if (id && out[kind]) out[kind].add(id); };
+  links.filter(live).forEach((l) => { add(l.node_kind, l.node_id); add(l.requires_kind, l.requires_id); });
+  items.filter(live).forEach((x) => add(x.item_kind, x.item_id));
+  return { goal: [...out.goal], project: [...out.project], task: [...out.task] };
+}
+// Everything a tree page draws from, as one string: two readings that differ are drawn again.
+function lookStamp() {
+  const rows = (list, f) => (list || []).filter(live).map(f).sort();
+  const named = namedIds(db.treeLinks || [], db.treeItems || []);
+  const cards = new Set(named.task);
+  return JSON.stringify([
+    rows(db.trees, (t) => [t.id, t.name, t.sort, t.gate]),
+    rows(db.treeStages, (s) => [s.id, s.tree_id, s.name, s.sort]),
+    rows(db.treeItems, (x) => [x.id, x.tree_id, x.stage_id, x.row, x.item_kind, x.item_id]),
+    rows(db.treeLinks, (l) => [l.id, l.state, l.node_kind, l.node_id, l.requires_kind, l.requires_id, l.requires_title || '', l.why || '']),
+    named.goal.map((id) => byId(db.goals || [], id)).filter(Boolean).map((g) => [g.id, g.title, g.kind, g.status]).sort(),
+    named.project.map((id) => byId(db.projects, id)).filter(Boolean).map((p) => [p.id, p.name, p.status]).sort(),
+    named.task.map(cardById).filter(Boolean).map((c) => [c.id, c.title, c.project_id, !!c.completed_at, !!c.dropped_at]).sort(),
+    (db.taskWaits || []).filter((w) => cards.has(w.task_id)).map((w) => `${w.task_id}>${w.waits_for}`).sort(),
+  ]);
+}
+function drawWhatCame() {
+  if (!onTreePage()) { W.behind = false; return; }
+  if (busyNow()) { W.behind = true; return; }
+  W.behind = false;
+  redrawBoard();
+}
+async function look(now = false) {
+  if (!app.user || !onTreePage()) { stopWatch(); return; }
+  if (W.behind && !busyNow()) drawWhatCame();
+  if (W.looking || app.libraryLoading || inflight.n || document.visibilityState === 'hidden') return;
+  if (Date.now() - W.lookedAt < (now ? 2000 : window.__tbLookMs || LOOK_MS)) return;
+  W.looking = true; W.lookedAt = Date.now();
+  try {
+    const at = inflight.sent; freshTree(); const before = lookStamp();
+    const [trees, stages, items, links] = await Promise.all([
+      quiet(sb.from('trees').select('*').is('archived_at', null).order('sort')),
+      quiet(sb.from('tree_stages').select('*').is('archived_at', null).order('sort')),
+      quiet(sb.from('tree_items').select('*').is('archived_at', null)),
+      quiet(sb.from('tree_links').select('*').is('archived_at', null)),
+    ]);
+    if (!trees || !stages || !items || !links) return; // offline: the next look reads it
+    const named = namedIds(links, items);
+    const [goals, projects, tasks, waits] = await Promise.all([readIn('goals', 'id', named.goal), readIn('projects', 'id', named.project), readIn('tasks', 'id', named.task), readIn('task_waits', 'task_id', named.task)]);
+    if (!goals || !projects || !tasks || !waits) return;
+    if (at !== inflight.sent || inflight.n) return; // changed here meanwhile: what was read may be older
+    Object.assign(db, { trees, treeStages: stages, treeItems: items, treeLinks: links });
+    const merge = (list, rows) => rows.forEach((row) => { const old = byId(list, row.id); if (old) Object.assign(old, row); else list.push(row); });
+    merge((db.goals = db.goals || []), goals);
+    merge(db.projects, projects);
+    db.treeTasks = db.treeTasks || [];
+    tasks.forEach((row) => { const old = byId(db.tasks, row.id) || byId(db.treeTasks, row.id); if (old) Object.assign(old, row); else db.treeTasks.push(row); });
+    const cards = new Set(named.task);
+    db.taskWaits = [...(db.taskWaits || []).filter((w) => !cards.has(w.task_id)), ...waits];
+    freshTree();
+    if (lookStamp() !== before) drawWhatCame();
+  } finally { W.looking = false; }
+}
+function stopWatch() { if (W.timer) { clearInterval(W.timer); W.timer = null; } W.behind = false; }
+// Called after every draw of a tree page: the watch runs while one is open, and stops itself on leaving.
+function ensureWatch() {
+  if (W.timer || !app.user || !onTreePage()) return;
+  W.lookedAt = Date.now(); // what is on the screen was just read or just changed here
+  W.timer = setInterval(look, Math.min(2000, window.__tbLookMs || LOOK_MS));
+}
+const lookNow = () => { if (W.timer && document.visibilityState !== 'hidden') look(true); };
+document.addEventListener('visibilitychange', lookNow);
+window.addEventListener('focus', lookNow);
+window.__resetTreeWatch = () => { stopWatch(); W.lookedAt = 0; W.looking = false; }; // for the smoke suite
 
 // The links between two items that are both on this tree: accepted ones, and proposed ones (dashed).
 function edgesOf(board) {
@@ -214,6 +309,7 @@ document.addEventListener('mouseover', (e) => {
 });
 let sizeWatch = null;
 export function mountBoard() {
+  ensureWatch();
   const wrap = $('[data-tb-board]');
   if (sizeWatch) { sizeWatch.disconnect(); sizeWatch = null; }
   if (!wrap) { S.sel = null; S.pick = null; return; }

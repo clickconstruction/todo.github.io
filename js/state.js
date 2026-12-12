@@ -112,10 +112,11 @@ export function toast(msg, actions) {
   toast.t = setTimeout(() => { el.hidden = true; }, list.length ? 6000 : 2500);
 }
 
-// Database calls still on their way (an update never reloads the page under one).
-export const inflight = { n: 0 };
+// Database calls still on their way (an update never reloads the page under one), and how many were ever
+// sent (a watch that reads what changed elsewhere throws its reading away when this moved meanwhile).
+export const inflight = { n: 0, sent: 0 };
 export async function run(promise) {
-  inflight.n += 1;
+  inflight.n += 1; inflight.sent += 1;
   let res;
   try { res = await promise; } finally { inflight.n -= 1; }
   const { data, error } = res;

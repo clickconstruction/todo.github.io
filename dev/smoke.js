@@ -1596,6 +1596,57 @@ async function treeCanvas(check) {
   await go('#horizons/tree/all'); await wait(200);
   check('the whole tree is still one drawing, one press from the list', has('#view h1', 'the whole tree') && $$('[data-tt-canvas] .tt-node').length > 5 && has('.back', 'trees'), text('#view h1'));
   document.activeElement.blur();
+
+  // ---- changes made elsewhere (another device, Claude's tools): read while a tree page is open, never drawn under the user ----
+  // "Elsewhere" is the mock's own tables, changed behind the app's back.
+  const { inflight } = await import('/js/state.js');
+  $('#toast').hidden = true; $('#toast').textContent = '';
+  window.__resetTreeWatch(); window.__tbLookMs = 120;
+  await go('#horizons/tree/trB'); await until(() => $('.tb-edge')); await wait(100);
+  const placeB = (id) => t.tree_items.find((x) => x.tree_id === 'trB' && x.item_id === id && !x.archived_at);
+  const edges0 = $$('.tb-edge').length;
+  Object.assign(placeB('c1'), { stage_id: 'trBs3', row: 0 });
+  await until(() => node('task:c1') && node('task:c1').dataset.stage === 'trBs3');
+  check('a move made elsewhere shows on the open tree without a press', node('task:c1').dataset.stage === 'trBs3' && $('#toast').hidden, node('task:c1') && node('task:c1').dataset.stage);
+  t.tasks.find((x) => x.id === 't3').completed_at = new Date().toISOString();
+  await until(() => has('[data-tb-flash]', 'unlocked'));
+  check('a card finished elsewhere: the tree says what it unlocked', has('[data-tb-flash]', 'unlocked', 'order fittings') && node('task:t2').classList.contains('tb-just-open') && node('task:t3').classList.contains('tb-achieved'), text('[data-tb-flash]'));
+  t.tree_links.push({ ...t.tree_links[0], id: 'lw-else', node_kind: 'task', node_id: 't1', requires_kind: 'goal', requires_id: 'gx1', requires_title: null, state: 'accepted', proposed_by: 'agent', why: '', archived_at: null });
+  await until(() => node('task:t1').classList.contains('tb-locked'));
+  check('a link made elsewhere locks the card, and it says what it needs', $$('.tb-edge').length === edges0 && node('task:t1').classList.contains('tb-locked') && has('[data-tb-node="task:t1"]', 'needs trailer parked at home') && !!$('[data-tb-node="task:t1"] .tb-away'), text('[data-tb-node="task:t1"]'));
+  // never under the user: a pick in progress and an open sheet both hold the draw, and it comes when they are over
+  node('task:t2').click(); await wait(80);
+  $('[data-tb="pick"][data-dir="before"]').click(); await wait(80);
+  t.tree_stages.find((x) => x.id === 'trBs1').name = 'Groundwork';
+  await wait(450);
+  check('while a link is being picked, a change made elsewhere waits', has('[data-tb-bar]', 'pick what comes after') && has('[data-tb-stage="trBs1"]', 'foundations') && !has('[data-tb-stage="trBs1"]', 'groundwork'), text('[data-tb-stage="trBs1"]'));
+  $('[data-tb="pick-cancel"]').click(); await until(() => has('[data-tb-stage="trBs1"]', 'groundwork'));
+  check('and is drawn when the pick is over', has('[data-tb-stage="trBs1"]', 'groundwork'), text('[data-tb-stage="trBs1"]'));
+  $('[data-tb="deselect"]') && $('[data-tb="deselect"]').click(); await wait(60);
+  $('#sheet').innerHTML = '<p>Something open</p>'; $('#sheet').showModal();
+  t.tree_stages.find((x) => x.id === 'trBs2').name = 'First customer';
+  await wait(450);
+  check('under an open sheet nothing is redrawn', !has('[data-tb-stage="trBs2"]', 'first customer'), text('[data-tb-stage="trBs2"]'));
+  $('#sheet').close(); await until(() => has('[data-tb-stage="trBs2"]', 'first customer'));
+  check('and it is drawn once the sheet closes', has('[data-tb-stage="trBs2"]', 'first customer'), text('[data-tb-stage="trBs2"]'));
+  // a reading that began before something was sent from here may be older than what is on the screen: thrown away
+  window.__tbLookMs = 500;
+  const from0 = sb.from; let reads = 0; let bump = true;
+  sb.from = (table) => { if (table === 'trees') { reads += 1; if (bump) { bump = false; inflight.sent += 1; } } return from0.call(sb, table); };
+  t.tree_stages.find((x) => x.id === 'trBs3').name = 'Opening day';
+  await until(() => !bump); await wait(120);
+  check('a reading that began before a change was sent from here is thrown away', reads === 1 && !has('[data-tb-stage="trBs3"]', 'opening day'), `${reads} readings`);
+  await until(() => has('[data-tb-stage="trBs3"]', 'opening day'));
+  check('and the next reading brings it', has('[data-tb-stage="trBs3"]', 'opening day') && reads >= 2, `${reads} readings`);
+  // the list of trees, and leaving
+  window.__tbLookMs = 120;
+  await go('#horizons/tree'); await wait(100);
+  t.trees.push({ ...t.trees[0], id: 'tr-else', name: 'Made by Claude', sort: 9, from_kind: null, from_id: null, archived_at: null });
+  await until(() => $('[data-tb-tree="tr-else"]'));
+  check('a tree made elsewhere joins the list', has('[data-tb-tree="tr-else"]', 'made by claude'));
+  await go('#inbox'); await wait(300); reads = 0; await wait(500);
+  check('the watch stops when the tree pages are left', reads === 0, `${reads} readings`);
+  sb.from = from0; window.__tbLookMs = 0; window.__resetTreeWatch();
 }
 
 // Tech tree, linking: two browsers side by side (folder › project › card › step), search that keeps its
