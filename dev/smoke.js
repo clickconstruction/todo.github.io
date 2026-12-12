@@ -1631,13 +1631,14 @@ async function treeCanvas(check) {
   check('and it is drawn once the sheet closes', has('[data-tb-stage="trBs2"]', 'first customer'), text('[data-tb-stage="trBs2"]'));
   // a reading that began before something was sent from here may be older than what is on the screen: thrown away
   window.__tbLookMs = 500;
-  const from0 = sb.from; let reads = 0; let bump = true;
-  sb.from = (table) => { if (table === 'trees') { reads += 1; if (bump) { bump = false; inflight.sent += 1; } } return from0.call(sb, table); };
+  const from0 = sb.from; let reads = 0; let bump = true; let oldAtSecond = null;
+  sb.from = (table) => {
+    if (table === 'trees') { reads += 1; if (bump) { bump = false; inflight.sent += 1; } else if (oldAtSecond === null) oldAtSecond = !has('[data-tb-stage="trBs3"]', 'opening day'); }
+    return from0.call(sb, table);
+  };
   t.tree_stages.find((x) => x.id === 'trBs3').name = 'Opening day';
-  await until(() => !bump); await wait(120);
-  check('a reading that began before a change was sent from here is thrown away', reads === 1 && !has('[data-tb-stage="trBs3"]', 'opening day'), `${reads} readings`);
   await until(() => has('[data-tb-stage="trBs3"]', 'opening day'));
-  check('and the next reading brings it', has('[data-tb-stage="trBs3"]', 'opening day') && reads >= 2, `${reads} readings`);
+  check('a reading that began before a change was sent from here is thrown away, and read again at once', oldAtSecond === true && reads >= 2 && has('[data-tb-stage="trBs3"]', 'opening day'), `${reads} readings, old at the second: ${oldAtSecond}`);
   // the list of trees, and leaving
   window.__tbLookMs = 120;
   await go('#horizons/tree'); await wait(100);
@@ -1646,7 +1647,40 @@ async function treeCanvas(check) {
   check('a tree made elsewhere joins the list', has('[data-tb-tree="tr-else"]', 'made by claude'));
   await go('#inbox'); await wait(300); reads = 0; await wait(500);
   check('the watch stops when the tree pages are left', reads === 0, `${reads} readings`);
-  sb.from = from0; window.__tbLookMs = 0; window.__resetTreeWatch();
+
+  // told at once: with live updates (a stand-in for the client's channel) an event means "look now", long before the timed look
+  window.__resetTreeWatch(); window.__tbLookMs = 60000;
+  const { app } = await import('/js/state.js');
+  const heard = []; let closed = 0;
+  const channel0 = sb.channel; const remove0 = sb.removeChannel;
+  sb.channel = (name) => { const ch = { name, on(kind, opts, fn) { heard.push({ kind, opts, fn }); return ch; }, subscribe() { return ch; } }; return ch; };
+  sb.removeChannel = () => { closed += 1; };
+  const tell = (table, row, old = null) => heard.filter((h) => h.opts.table === table).forEach((h) => h.fn({ eventType: old ? 'UPDATE' : 'INSERT', new: JSON.parse(JSON.stringify(row)), old: old || {} }));
+  const fresh = (row) => Object.assign(row, { updated_at: new Date(Date.now() + 1000).toISOString() });
+  await go('#horizons/tree/trB'); await until(() => $('.tb-edge')); await wait(100);
+  const tables = heard.map((h) => h.opts.table).sort().join();
+  check('an open tree listens for its rows, the owner’s only', tables === 'goals,projects,tasks,tree_items,tree_links,tree_stages,trees' && heard.every((h) => h.kind === 'postgres_changes' && h.opts.schema === 'public' && h.opts.filter === `user_id=eq.${app.user.id}`), tables);
+  reads = 0;
+  tell('tree_items', fresh(Object.assign(placeB('c1'), { stage_id: 'trBs4', row: 6 })));
+  await until(() => node('task:c1').dataset.stage === 'trBs4', 1500);
+  check('a move made elsewhere is drawn at once, not at the next timed look', node('task:c1').dataset.stage === 'trBs4' && reads === 1, `${node('task:c1').dataset.stage}, ${reads} readings`);
+  tell('tasks', fresh(Object.assign(t.tasks.find((x) => x.id === 't2'), { completed_at: new Date().toISOString() })));
+  await until(() => node('task:t2').classList.contains('tb-achieved'), 1500);
+  check('a card finished elsewhere is drawn at once', node('task:t2').classList.contains('tb-achieved') && reads === 2, `${reads} readings`);
+  // not every event is news
+  const offTree = t.tasks.find((x) => !t.tree_items.some((i) => i.item_id === x.id) && !t.tree_links.some((l) => l.node_id === x.id || l.requires_id === x.id));
+  tell('tasks', fresh({ ...offTree, title: 'Not on any tree' }));
+  tell('tree_items', placeB('c1')); // what this page already holds: the echo of a change made here
+  await wait(400);
+  check('an event about a card no tree names, or one this page already holds, reads nothing', reads === 2, `${reads} readings`);
+  // a burst is one look
+  ['trBs1', 'trBs2', 'trBs3', 'trBs4'].forEach((id, i) => tell('tree_stages', fresh(Object.assign(t.tree_stages.find((x) => x.id === id), { name: `Phase ${i + 1}` }))));
+  await until(() => has('[data-tb-stage="trBs4"]', 'phase 4'), 1500);
+  check('a burst of changes is read once', reads === 3 && has('[data-tb-stage="trBs1"]', 'phase 1') && has('[data-tb-stage="trBs4"]', 'phase 4'), `${reads} readings`);
+  await go('#inbox'); await wait(2300);
+  check('leaving the tree pages closes the channel', closed === 1, `${closed} closed`);
+  sb.from = from0; if (channel0) sb.channel = channel0; else delete sb.channel; if (remove0) sb.removeChannel = remove0; else delete sb.removeChannel;
+  window.__tbLookMs = 0; window.__resetTreeWatch();
 }
 
 // Tech tree, linking: two browsers side by side (folder › project › card › step), search that keeps its

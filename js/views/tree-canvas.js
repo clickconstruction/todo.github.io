@@ -43,13 +43,14 @@ export function redrawBoard() { if (S.pick) { S.pending = true; return; } draw()
 
 // ---------- changes made elsewhere ----------
 // Claude's trees and tech_tree tools and another device write the same rows. While a tree page is open
-// (#horizons/tree…) they are read again every 20 seconds, and at once when the window comes back to the
-// front: the trees, their stages and places, the links, the waits of the cards they name, and how the goals,
-// projects and cards they name stand now. What was read is drawn by redrawBoard(), never under a drag or a
-// pick (those wait in S.pending), a sheet, a field or a press: it waits and is drawn when that is over.
-// A reading that began before anything was sent from here is thrown away; the next one reads it.
+// (#horizons/tree…) they are read again at once when the database says one of them changed (listen), every
+// 20 seconds as the net under that, and when the window comes back to the front: the trees, their stages
+// and places, the links, the waits of the cards they name, and how the goals, projects and cards they name
+// stand now. What was read is drawn by redrawBoard(), never under a drag or a pick (those wait in
+// S.pending), a sheet, a field or a press: it waits and is drawn when that is over.
+// A reading that began before anything was sent from here is thrown away, and read again.
 const LOOK_MS = 20000;
-const W = { timer: null, lookedAt: 0, looking: false, behind: false };
+const W = { timer: null, lookedAt: 0, looking: false, behind: false, want: false, soon: null, channel: null, named: null };
 const onTreePage = () => location.hash.startsWith('#horizons/tree');
 const busyNow = () => {
   const el = document.activeElement;
@@ -96,9 +97,10 @@ function drawWhatCame() {
 async function look(now = false) {
   if (!app.user || !onTreePage()) { stopWatch(); return; }
   if (W.behind && !busyNow()) drawWhatCame();
-  if (W.looking || app.libraryLoading || inflight.n || document.visibilityState === 'hidden') return;
-  if (Date.now() - W.lookedAt < (now ? 2000 : window.__tbLookMs || LOOK_MS)) return;
-  W.looking = true; W.lookedAt = Date.now();
+  if (W.looking || app.libraryLoading || inflight.n || document.visibilityState === 'hidden') return; // W.want stays: the next tick asks again
+  if (!now && !W.want && Date.now() - W.lookedAt < (window.__tbLookMs || LOOK_MS)) return;
+  W.looking = true; W.lookedAt = Date.now(); W.want = false;
+  let read = false;
   try {
     const at = inflight.sent; freshTree(); const before = lookStamp();
     const [trees, stages, items, links] = await Promise.all([
@@ -107,11 +109,12 @@ async function look(now = false) {
       quiet(sb.from('tree_items').select('*').is('archived_at', null)),
       quiet(sb.from('tree_links').select('*').is('archived_at', null)),
     ]);
-    if (!trees || !stages || !items || !links) return; // offline: the next look reads it
+    if (!trees || !stages || !items || !links) { read = true; return; } // offline: the next timed look reads it
     const named = namedIds(links, items);
     const [goals, projects, tasks, waits] = await Promise.all([readIn('goals', 'id', named.goal), readIn('projects', 'id', named.project), readIn('tasks', 'id', named.task), readIn('task_waits', 'task_id', named.task)]);
-    if (!goals || !projects || !tasks || !waits) return;
-    if (at !== inflight.sent || inflight.n) return; // changed here meanwhile: what was read may be older
+    if (!goals || !projects || !tasks || !waits) { read = true; return; }
+    if (at !== inflight.sent || inflight.n) return; // changed here meanwhile: what was read may be older, so it is read again
+    read = true;
     Object.assign(db, { trees, treeStages: stages, treeItems: items, treeLinks: links });
     const merge = (list, rows) => rows.forEach((row) => { const old = byId(list, row.id); if (old) Object.assign(old, row); else list.push(row); });
     merge((db.goals = db.goals || []), goals);
@@ -120,18 +123,62 @@ async function look(now = false) {
     tasks.forEach((row) => { const old = byId(db.tasks, row.id) || byId(db.treeTasks, row.id); if (old) Object.assign(old, row); else db.treeTasks.push(row); });
     const cards = new Set(named.task);
     db.taskWaits = [...(db.taskWaits || []).filter((w) => !cards.has(w.task_id)), ...waits];
-    freshTree();
+    freshTree(); W.named = null;
     if (lookStamp() !== before) drawWhatCame();
-  } finally { W.looking = false; }
+  } finally {
+    W.looking = false;
+    if (!read) W.want = true; // thrown away: asked again on the next tick
+    else if (W.want) lookSoon(); // something else changed while this was being read
+  }
 }
-function stopWatch() { if (W.timer) { clearInterval(W.timer); W.timer = null; } W.behind = false; }
+// Told at once: while a tree page is open the app listens for changes to these rows (Supabase realtime; the
+// tables are in its publication since migration 20261121000001, and each subscription is the owner's rows
+// only). An event carries nothing into the page: it only says "look now", and the look reads everything as
+// before, so a missed, doubled or late event costs nothing. Not every event is news: one that says what this
+// page already holds (the echo of a change made here) and one about a goal, project or card no tree names
+// are let go. "Waits for" links are not listened to (they are deleted outright, and a delete is told to every
+// listener), so a wait made elsewhere comes with the next timed look.
+const LIVE = ['trees', 'tree_stages', 'tree_items', 'tree_links', 'goals', 'projects', 'tasks'];
+const LISTS = { trees: 'trees', tree_stages: 'treeStages', tree_items: 'treeItems', tree_links: 'treeLinks', goals: 'goals', projects: 'projects' };
+const sameTime = (a, b) => !!a && !!b && Date.parse(a) === Date.parse(b);
+function lookSoon() {
+  W.want = true;
+  if (!W.soon) W.soon = setTimeout(() => { W.soon = null; if (W.want) look(true); }, 120); // a burst of changes is one look
+}
+function onChange(table, p) {
+  const row = (p && (p.new && p.new.id ? p.new : p.old)) || {};
+  if (!row.id) { lookSoon(); return; }
+  const held = table === 'tasks' ? cardById(row.id) : byId(db[LISTS[table]] || [], row.id);
+  if (held && p.new && sameTime(held.updated_at, p.new.updated_at)) return; // already here
+  if (table === 'goals' || table === 'projects' || table === 'tasks') {
+    if (!W.named) { const n = namedIds(db.treeLinks || [], db.treeItems || []); W.named = new Set([...n.goal, ...n.project, ...n.task]); }
+    if (!W.named.has(row.id)) return; // not on any tree
+  }
+  lookSoon();
+}
+function listen() {
+  if (W.channel || !sb.channel || !app.user) return;
+  try {
+    let ch = sb.channel('trees');
+    for (const table of LIVE) ch = ch.on('postgres_changes', { event: '*', schema: 'public', table, filter: `user_id=eq.${app.user.id}` }, (p) => onChange(table, p));
+    W.channel = ch.subscribe();
+  } catch { W.channel = null; }
+}
+function stopWatch() {
+  if (W.timer) { clearInterval(W.timer); W.timer = null; }
+  if (W.soon) { clearTimeout(W.soon); W.soon = null; }
+  if (W.channel) { try { sb.removeChannel(W.channel); } catch { /* ignore */ } W.channel = null; }
+  W.behind = false; W.want = false; W.named = null;
+}
 // Called after every draw of a tree page: the watch runs while one is open, and stops itself on leaving.
 function ensureWatch() {
+  W.named = null; // a draw may follow a change in what the trees name
   if (W.timer || !app.user || !onTreePage()) return;
   W.lookedAt = Date.now(); // what is on the screen was just read or just changed here
   W.timer = setInterval(look, Math.min(2000, window.__tbLookMs || LOOK_MS));
+  listen();
 }
-const lookNow = () => { if (W.timer && document.visibilityState !== 'hidden') look(true); };
+const lookNow = () => { if (W.timer && document.visibilityState !== 'hidden' && Date.now() - W.lookedAt > 2000) look(true); };
 document.addEventListener('visibilitychange', lookNow);
 window.addEventListener('focus', lookNow);
 window.__resetTreeWatch = () => { stopWatch(); W.lookedAt = 0; W.looking = false; }; // for the smoke suite
