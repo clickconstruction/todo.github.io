@@ -67,7 +67,7 @@ export async function run({ only } = {}) {
   return { passed: results.length - failed.length, total: results.length, failed, results };
 }
 
-// The shelf (books, beakers, businesses; mock only so far): the rules in js/shelf-rules.js, then the page on
+// The shelf (books, beakers, businesses): the rules in js/shelf-rules.js, then the page on
 // the mock's fixture (__mock.demoShelf): recency and dust, the item's sheet, a move with its dated line and
 // Undo, places for files, and the rules the database would hold (one item per project, nothing deleted).
 async function shelf(check) {

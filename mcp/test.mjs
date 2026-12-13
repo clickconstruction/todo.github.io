@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 const TOKEN = 'tt_' + 'a'.repeat(32);
 const HASH = createHash('sha256').update(TOKEN).digest('hex');
 const UID = '11111111-1111-1111-1111-111111111111';
-const db = { trees: [], tree_stages: [], tree_items: [], tasks: [], tags: [], task_tags: [], projects: [], folders: [], api_tokens: [{ id: 't1', user_id: UID, token_hash: HASH, scope: 'full' }], email_senders: [{ id: 'e1', user_id: UID, email: 'owner@example.com' }], project_tags: [], places: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], perspectives: [], imports: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], review_sessions: [], review_items: [], slipbox_notes: [], task_waits: [], events: [], daily_ticks: [], tree_links: [], task_contacts: [], day_buckets: [], day_bucket_lines: [] };
+const db = { shelf_items: [], shelf_log: [], shelf_files: [], trees: [], tree_stages: [], tree_items: [], tasks: [], tags: [], task_tags: [], projects: [], folders: [], api_tokens: [{ id: 't1', user_id: UID, token_hash: HASH, scope: 'full' }], email_senders: [{ id: 'e1', user_id: UID, email: 'owner@example.com' }], project_tags: [], places: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], perspectives: [], imports: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], review_sessions: [], review_items: [], slipbox_notes: [], task_waits: [], events: [], daily_ticks: [], tree_links: [], task_contacts: [], day_buckets: [], day_bucket_lines: [] };
 let n = 0; const id = () => `00000000-0000-0000-0000-${String(++n).padStart(12, '0')}`;
 // Tiny PostgREST imitation: eq/is/in filters, POST/PATCH/DELETE.
 const pushed = []; // requests to push services
@@ -197,6 +197,20 @@ globalThis.fetch = async (url, init = {}) => {
     if (fn === 'bucket_uncarry') { db.day_bucket_lines.forEach((l) => { if (bag.carried_lines.includes(l.id)) l.archived_at = new Date().toISOString(); }); bag.carried_lines = []; }
     return new Response(JSON.stringify(r), { status: 200 });
   }
+  if (String(url).includes('/rest/v1/rpc/shelf_activity')) { // mirror of shelf_activity (migration 20261122000001; the SQL is tested in supabase/tests/shelf.sql)
+    const b = JSON.parse(init.body); (globalThis.shelfCalls = globalThis.shelfCalls || []).push(b); const max = (a) => a.sort().pop() || null;
+    const on = [...new Set(db.shelf_items.filter((x) => x.user_id === b.owner && !x.archived_at && x.project_id).map((x) => x.project_id))];
+    return new Response(JSON.stringify(on.map((pid) => { const ts = db.tasks.filter((t) => t.user_id === b.owner && t.project_id === pid && !t.daily); const done = ts.filter((t) => t.completed_at);
+      return { project_id: pid, last_done: max(done.map((t) => t.completed_at)), done_recent: done.filter((t) => t.completed_at >= b.recent).length, last_added: max(ts.filter((t) => !t.dropped_at).map((t) => t.created_at)), open: ts.filter((t) => !t.completed_at && !t.dropped_at).length }; })), { status: 200 });
+  }
+  if (String(url).includes('/rest/v1/rpc/shelf_unmove')) { // mirror of shelf_unmove: the latest move only, taken back without a new line
+    const b = JSON.parse(init.body); (globalThis.shelfCalls = globalThis.shelfCalls || []).push(b); const bad = (message) => new Response(JSON.stringify({ message }), { status: 400 });
+    const l = db.shelf_log.find((x) => x.id === b.p_log && x.user_id === b.owner && x.kind === 'moved' && !x.archived_at); const it = l && db.shelf_items.find((x) => x.id === l.item_id && x.user_id === b.owner);
+    if (!it) return bad('That move isn’t there to take back.');
+    if (it.shape !== l.to_shape || db.shelf_log.some((x) => x.item_id === it.id && x.kind === 'moved' && !x.archived_at && x.at > l.at)) return bad('It has moved again since.');
+    it.shape = l.from_shape; l.archived_at = new Date().toISOString();
+    return new Response(JSON.stringify(it), { status: 200 });
+  }
   if (String(url).includes('/rest/v1/rpc/')) { rpcCalls.push({ fn: String(url).split('/rpc/')[1], body: JSON.parse(init.body) }); return new Response('{}', { status: 200 }); }
   const u = new URL(url); const table = u.pathname.split('/').pop();
   const filters = [...u.searchParams].filter(([k]) => !['select','order','limit','offset','or'].includes(k));
@@ -259,9 +273,18 @@ globalThis.fetch = async (url, init = {}) => {
   if (m === 'PATCH' && table === 'tasks' && body && 'daily' in body) rows.filter(match).forEach((r) => { r.__was = r.daily; });
   if (m === 'POST' && table === 'tasks') for (const b of (Array.isArray(body) ? body : [body])) { const e = guard({}, b); if (e) return res({ message: e }, 400); }
   if (m === 'PATCH' && table === 'tasks') for (const r of rows.filter(match)) { const b = { ...body }; const e = guard(r, b); if (e) return res({ message: e }, 400); Object.assign(r, b); follow(r); }
+  // Mirror of the shelf's guards and of shelf_items_log, the history the database writes (migration 20261122000001).
+  const shelfLine = (it, o) => db.shelf_log.push({ id: id(), user_id: it.user_id, item_id: it.id, kind: 'worked', from_shape: null, to_shape: null, note: '', at: new Date().toISOString(), archived_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...o });
+  const shelfTwice = (n, self) => n.project_id && !n.archived_at && db.shelf_items.some((x) => x.id !== self && !x.archived_at && x.user_id === n.user_id && x.project_id === n.project_id);
+  if (table === 'shelf_items' && m === 'POST') for (const b of [].concat(body)) { if (shelfTwice(b)) return res({ message: 'That project is already on the shelf.' }, 409); if (!b.project_id && !String(b.name || '').trim()) return res({ message: 'Something on the shelf needs a name or a project.' }, 400); }
+  if (table === 'shelf_items' && m === 'PATCH') for (const r of rows.filter(match)) { if (shelfTwice({ ...r, ...body }, r.id)) return res({ message: 'That project is already on the shelf.' }, 409); r.__was = { shape: r.shape, archived_at: r.archived_at }; }
+  if (table === 'shelf_log' && m === 'POST') for (const b of [].concat(body)) { if ((b.kind || 'worked') !== 'worked') return res({ message: 'The shelf writes that line itself.' }, 400); }
+  if (table === 'shelf_log' && (m === 'POST' || m === 'PATCH') && [].concat(body).some((b) => b.at && new Date(b.at).getTime() > Date.now() + 60000)) return res({ message: 'A line of the shelf’s history can’t be dated in the future.' }, 400);
+  if (table === 'shelf_log' && m === 'PATCH' && ('kind' in body || 'item_id' in body)) return res({ message: 'A line of the shelf’s history stays where it is.' }, 400);
   if (m === 'POST' && Array.isArray(body) && body.some((b) => Object.keys(b).sort().join() !== Object.keys(body[0]).sort().join())) return res({ code: 'PGRST102', message: 'All object keys must match' }, 400); // as PostgREST does
-  if (m === 'POST') { const add = (Array.isArray(body) ? body : [body]).map(b => ({ id: id(), in_inbox: true, flagged: false, notes: '', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), parent_id: null, project_id: null, completed_at: null, dropped_at: null, due_at: null, defer_at: null, status: 'active', place_id: null, location_trigger: null, location_radius_m: null, ...(table === 'places' ? { radius_m: 402, archived_at: null, address: '', notes: '' } : {}), ...(table === 'checklists' ? { complete_action: true, archived_at: null } : {}), ...(table === 'review_items' ? { status: 'pending', note: '', changed: {}, priority: false } : {}), ...(table === 'checklist_runs' ? { started_at: new Date().toISOString(), finished_at: null } : {}), ...(table === 'daily_ticks' ? { state: 'done' } : {}), ...(table === 'tree_links' ? { state: 'accepted', proposed_by: 'user', archived_at: null } : {}), ...(table === 'goals' ? { kind: 'goal', status: 'active' } : {}), ...b })); if (table === 'tasks') add.forEach((r) => dailyGuard(r)); rows.push(...add); return init.headers.Prefer ? res(add, 201) : res(null, 201); }
+  if (m === 'POST') { const add = (Array.isArray(body) ? body : [body]).map(b => ({ id: id(), in_inbox: true, flagged: false, notes: '', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), parent_id: null, project_id: null, completed_at: null, dropped_at: null, due_at: null, defer_at: null, status: 'active', place_id: null, location_trigger: null, location_radius_m: null, ...(table === 'places' ? { radius_m: 402, archived_at: null, address: '', notes: '' } : {}), ...(table === 'checklists' ? { complete_action: true, archived_at: null } : {}), ...(table === 'review_items' ? { status: 'pending', note: '', changed: {}, priority: false } : {}), ...(table === 'checklist_runs' ? { started_at: new Date().toISOString(), finished_at: null } : {}), ...(table === 'daily_ticks' ? { state: 'done' } : {}), ...(table === 'tree_links' ? { state: 'accepted', proposed_by: 'user', archived_at: null } : {}), ...(table === 'goals' ? { kind: 'goal', status: 'active' } : {}), ...(table === 'shelf_items' ? { shape: 'book', name: '', best: '', cost: '', sort: 0, archived_at: null } : {}), ...(table === 'shelf_log' ? { kind: 'worked', from_shape: null, to_shape: null, note: '', at: new Date().toISOString(), archived_at: null } : {}), ...(table === 'shelf_files' ? { device: '', sort: 0, archived_at: null } : {}), ...(table === 'projects' ? { build_cost: '' } : {}), ...b })); if (table === 'tasks') add.forEach((r) => dailyGuard(r)); rows.push(...add); if (table === 'shelf_items') add.forEach((r) => shelfLine(r, { kind: 'shelved', to_shape: r.shape })); return init.headers.Prefer ? res(add, 201) : res(null, 201); }
   if (m === 'PATCH') { const hit = rows.filter((r) => match(r) && orMatch(r)); hit.forEach(r => Object.assign(r, body, 'updated_at' in r ? { updated_at: new Date().toISOString() } : {})); if (table === 'user_settings') hit.forEach((r) => ['purpose', 'vision'].forEach((k) => { if (body[`${k}_read_at`]) r[k] = String(r[k] || '').replace(/^([ \t]*(?:[-*][ \t]+)?)\[[xX]\]/gm, '$1[ ]'); })); // mirror of user_settings_read_clears
+  if (table === 'shelf_items') hit.forEach((r) => { const w = r.__was || {}; delete r.__was; if (w.shape !== r.shape) shelfLine(r, { kind: 'moved', from_shape: w.shape, to_shape: r.shape }); if (r.archived_at && !w.archived_at) shelfLine(r, { kind: 'put_away', from_shape: r.shape }); if (!r.archived_at && w.archived_at) shelfLine(r, { kind: 'brought_back', to_shape: r.shape }); });
   if (table === 'people_groups') hit.forEach((g) => { if (g.archived_at) db.people.forEach((p) => { if (p.group_id === g.id) p.group_id = null; }); }); // people_groups_archive
   if (table === 'day_buckets' && body.six) hit.forEach((k) => db.day_buckets.forEach((x) => { if (x.id !== k.id && x.user_id === k.user_id) x.six = false; })); // day_buckets_one_six
   if (table === 'tasks') hit.forEach((r) => { if (!r.waiting_on) r.follow_up_at = null; dailyGuard(r, r.__was); delete r.__was; }); return init.headers.Prefer ? res(hit) : res(null, 204); }
@@ -288,7 +311,7 @@ assert(init.body.result.protocolVersion === '2025-06-18' && init.body.result.cap
 assert((await worker.fetch(new Request('https://mcp.todotooling.com/mcp', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }), env, ctx)).status === 202, 'notification -> 202');
 const list = await call('tools/list');
 const TOOL_NAMES = list.body.result.tools.map((x) => x.name);
-assert(list.body.result.tools.length === 85 && list.body.result.tools.every(t => t.inputSchema && !t.run), 'tools/list: 85 tools, no internals leaked');
+assert(list.body.result.tools.length === 86 && list.body.result.tools.every(t => t.inputSchema && !t.run), 'tools/list: 86 tools, no internals leaked');
 const cap = await tool('capture', { title: 'Call GVEC about utilities' });
 assert(cap.in_inbox && cap.title === 'Call GVEC about utilities', 'capture lands in inbox');
 assert((await tool('list_inbox', {})).count === 1, 'list_inbox shows it');
@@ -2534,5 +2557,92 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   db.day_buckets.push({ id: id(), user_id: '22222222-2222-2222-2222-222222222222', name: 'Theirs', kind: 'lines', sort: 0, ...stamp() });
   const fin = await tool('day_buckets', {});
   assert(!JSON.stringify(fin).includes('Theirs') && /No bucket/.test(await refused({ action: 'rename_bucket', bucket: 'Theirs', name: 'Mine' })) && globalThis.bucketCalls.every((c) => c.owner === UID && c.p_day === today), 'day_buckets: only the token owner’s buckets, and every change names the owner and today');
+}
+{ // the shelf: books, beakers, businesses (mcp/src/shelf.js; the database's rules are tested in supabase/tests/shelf.sql)
+  const refused = async (args) => { try { await tool('shelf', args); return ''; } catch (e) { return e.message; } };
+  const ago = (d) => new Date(Date.now() - d * 86400000).toISOString();
+  assert(TOOL_NAMES.includes('shelf'), 'shelf tool listed');
+  const empty = await tool('shelf', {});
+  assert(empty.on_the_shelf === 0 && empty.shelves.map((s) => s.name).join('|') === 'Books · Planning|Beakers · Building|Businesses · Selling' && /only when they ask/.test(empty.note) && db.shelf_items.length === 0, 'shelf: empty at first, with the three stages and their labels, and nothing is put on it');
+  // an idea
+  const a1 = await tool('shelf', { action: 'add_idea', name: 'Solar kiln' });
+  const kiln = db.shelf_items.find((x) => x.name === 'Solar kiln');
+  assert(kiln.shape === 'book' && kiln.user_id === UID && a1.item.stage_name === 'Book · Planning' && a1.item.questions_open === 2 && a1.item.history.length === 1 && /Put on the shelf as a book \(planning\)/.test(a1.item.history[0].line) && /a book \(planning\)/.test(a1.said), 'shelf add_idea: on Books, and the database wrote the first line');
+  assert(/already on the shelf/.test(await refused({ action: 'add_idea', name: 'solar kiln' })) && /name is required/.test(await refused({ action: 'add_idea' })) && /stage is one of/.test(await refused({ action: 'add_idea', name: 'X', stage: 'bottle' })), 'shelf add_idea: a name, once, on a real stage');
+  await tool('shelf', { action: 'set_answers', item: 'Solar kiln', best: 'Dry my own oak', notes: 'Start small' });
+  assert(kiln.best === 'Dry my own oak' && kiln.notes === 'Start small' && (await tool('shelf', { action: 'item', item: kiln.id })).questions_open === 1, 'shelf set_answers: an idea keeps its own answers');
+  // moves
+  const m1 = await tool('shelf', { action: 'move', item: 'Solar kiln', stage: 'building' });
+  assert(kiln.shape === 'beaker' && m1.item.stages.map((x) => x.state).join() === 'reached,here,ahead' && db.shelf_log.filter((l) => l.item_id === kiln.id && l.kind === 'moved' && l.from_shape === 'book' && l.to_shape === 'beaker').length === 1 && m1.item.last_worked_on.what === 'became a beaker (building)', 'shelf move: by label, dated by the database, and it counts as worked on');
+  assert(/already a beaker/.test((await tool('shelf', { action: 'move', item: kiln.id, stage: 'beaker' })).said) && db.shelf_log.filter((l) => l.kind === 'moved').length === 1, 'shelf move: to where it is writes nothing');
+  const u1 = await tool('shelf', { action: 'undo_move', item: 'Solar kiln' });
+  assert(kiln.shape === 'book' && db.shelf_log.filter((l) => l.item_id === kiln.id && l.kind === 'moved').every((l) => l.archived_at) && u1.item.history.length === 1 && globalThis.shelfCalls.some((c) => c.p_log && c.owner === UID) && /no move to take back/.test(await refused({ action: 'undo_move', item: kiln.id })), 'shelf undo_move: back where it was, the line archived, none added');
+  await tool('shelf', { action: 'move', item: kiln.id, stage: 'business' });
+  assert((await tool('shelf', { action: 'item', item: kiln.id })).stages.map((x) => x.state).join() === 'reached,skipped,here', 'shelf: a stage jumped past reads skipped');
+  // progress and dates
+  const l1 = await tool('shelf', { action: 'log_progress', item: kiln.id, note: 'Cut the polycarbonate' });
+  const worked = db.shelf_log.find((l) => l.kind === 'worked');
+  assert(worked.note === 'Cut the polycarbonate' && worked.user_id === UID && l1.item.last_worked_on.what === '“Cut the polycarbonate”', 'shelf log_progress: a "worked" line, and it is the last thing done');
+  const moved = db.shelf_log.find((l) => l.item_id === kiln.id && l.kind === 'moved' && !l.archived_at);
+  const c1 = await tool('shelf', { action: 'correct_date', line: moved.id, date: '2025-03-01' });
+  assert(moved.at.startsWith('2025-03-01') && c1.item.stages[2].day === '2025-03-01' && /hasn’t happened/.test(await refused({ action: 'correct_date', line: moved.id, date: plusDays(3) })) && /YYYY-MM-DD/.test(await refused({ action: 'correct_date', line: moved.id, date: 'March' })), 'shelf correct_date: a line’s real day, never one that has not happened');
+  await tool('shelf', { action: 'take_back_line', line: worked.id });
+  assert(!!worked.archived_at && !(await tool('shelf', { action: 'item', item: kiln.id })).history.some((h) => h.id === worked.id) && /Only a “worked” line/.test(await refused({ action: 'take_back_line', line: moved.id })), 'shelf take_back_line: a logged line is archived; a move is not taken back this way');
+  await tool('shelf', { action: 'bring_back_line', line: worked.id });
+  assert(!worked.archived_at && db.shelf_log.length === 4, 'shelf bring_back_line: and back again; nothing was deleted');
+  // places for files
+  const p1 = await tool('shelf', { action: 'add_place', item: kiln.id, device: 'Shop Mac', path: '~/_SYNC/_Todo/solar-kiln' });
+  const place = db.shelf_files[0];
+  assert(place.device === 'Shop Mac' && p1.item.places.length === 1 && /Nothing was read or uploaded/.test(p1.said) && /starts with/.test(await refused({ action: 'add_place', item: kiln.id, device: 'Shop Mac', path: 'solar-kiln' })) && /device is required/.test(await refused({ action: 'add_place', item: kiln.id, path: '/x' })), 'shelf add_place: device · path, a real path and a named device');
+  await tool('shelf', { action: 'put_away_place', place: place.id });
+  const p2 = await tool('shelf', { action: 'item', item: kiln.id });
+  await tool('shelf', { action: 'bring_back_place', place: place.id });
+  assert(p2.places.length === 0 && p2.places_put_away.length === 1 && db.shelf_files.length === 1 && !place.archived_at, 'shelf places: put away and brought back, never deleted');
+  // a project on the shelf
+  const proj = await tool('create_project', { name: 'Pipe-sizing calculator', gain: 'Every estimate sized in a minute', cost_to_build: 'About 40 evenings' });
+  assert(db.projects.find((p) => p.id === proj.id).build_cost === 'About 40 evenings' && proj.cost_to_build === 'About 40 evenings' && (await tool('update_project', { project: proj.id, cost_to_build: '40 evenings and the tables' })).cost_to_build === '40 evenings and the tables', 'projects carry cost_to_build (the shelf’s second question)');
+  db.tasks.push({ id: id(), user_id: UID, title: 'Add gas pipe sizing', project_id: proj.id, in_inbox: false, completed_at: null, dropped_at: null, daily: null, created_at: ago(20), updated_at: ago(20) },
+    { id: id(), user_id: UID, title: 'Fixture units', project_id: proj.id, in_inbox: false, completed_at: ago(1), dropped_at: null, daily: null, created_at: ago(40), updated_at: ago(1) });
+  const s1 = await tool('shelf', { action: 'shelve_project', project: 'Pipe-sizing calculator' });
+  const pipe = db.shelf_items.find((x) => x.project_id === proj.id);
+  assert(pipe.shape === 'beaker' && s1.item.project.id === proj.id && s1.item.best_possible_outcome === 'Every estimate sized in a minute' && s1.item.cost_to_build === '40 evenings and the tables' && !s1.item.questions_open && s1.item.last_worked_on.what === 'a card finished' && s1.item.done_this_month === 1 && s1.item.open_cards === 1, 'shelf shelve_project: on Beakers, with the project’s own answers and what was done lately');
+  assert(/already on the shelf/.test((await tool('shelf', { action: 'shelve_project', project: proj.id })).said) && db.shelf_items.filter((x) => x.project_id === proj.id).length === 1, 'shelf: a project is on the shelf at most once');
+  await tool('shelf', { action: 'set_answers', item: 'Pipe-sizing calculator', best: 'Sized on the truck', cost: 'A winter' });
+  const pr = db.projects.find((p) => p.id === proj.id);
+  assert(pr.purpose === 'Sized on the truck' && pr.build_cost === 'A winter' && pipe.best === '' && /update_project/.test(await refused({ action: 'rename', item: pipe.id, name: 'Other' })), 'shelf set_answers: with a project they are the project’s fields, and its name is the project’s');
+  // gathering dust
+  db.shelf_log.filter((l) => l.item_id === kiln.id).forEach((l) => { l.at = ago(120); });
+  const dusty = await tool('shelf', {});
+  assert(dusty.gathering_dust.length === 1 && dusty.gathering_dust[0].id === kiln.id && dusty.gathering_dust[0].quiet === '4 months' && dusty.shelves[2].items[0].gathering_dust === '4 months' && !dusty.shelves[1].items[0].gathering_dust && dusty.shelves[1].items[0].name === 'Pipe-sizing calculator', 'shelf list: the quiet one reads gathering dust, the worked-on one does not');
+  // attach, detach, make a project
+  await tool('shelf', { action: 'add_idea', name: 'Rainwater kits', stage: 'beaker' });
+  const rain = db.shelf_items.find((x) => x.name === 'Rainwater kits');
+  await tool('shelf', { action: 'set_answers', item: rain.id, best: 'Tanks in every yard', cost: 'A van' });
+  const proj2 = await tool('create_project', { name: 'Rainwater tank kits', gain: 'Their own answer' });
+  const at1 = await tool('shelf', { action: 'attach_project', item: rain.id, project: proj2.id });
+  const pr2 = db.projects.find((p) => p.id === proj2.id);
+  assert(rain.project_id === proj2.id && pr2.purpose === 'Their own answer' && pr2.build_cost === 'A van' && rain.cost === '' && rain.best === 'Tanks in every yard' && at1.item.kept_on_item.best_possible_outcome === 'Tanks in every yard' && at1.item.name === 'Rainwater tank kits' && /already on the shelf/.test(await refused({ action: 'attach_project', item: kiln.id, project: proj2.id })), 'shelf attach_project: answers go where the project says nothing; where both speak the project’s stands and the idea’s is kept');
+  await tool('shelf', { action: 'detach_project', item: rain.id });
+  assert(rain.project_id === null && rain.name === 'Rainwater tank kits' && pr2.build_cost === 'A van' && db.projects.some((p) => p.id === proj2.id), 'shelf detach_project: an idea again; the project is as it was');
+  assert(/attach_project/.test(await refused({ action: 'make_project', item: rain.id })), 'shelf make_project: a live namesake is attached, not doubled');
+  const mk = await tool('shelf', { action: 'make_project', item: kiln.id });
+  const made = db.projects.find((p) => p.id === mk.project_id);
+  assert(made.name === 'Solar kiln' && made.user_id === UID && made.purpose === 'Dry my own oak' && made.notes === 'Start small' && kiln.project_id === made.id && kiln.best === '' && mk.item.best_possible_outcome === 'Dry my own oak', 'shelf make_project: the idea becomes a project with its answers and notes');
+  // off the shelf and back
+  const before = db.shelf_items.length;
+  const off = await tool('shelf', { action: 'take_off', item: 'Pipe-sizing calculator' });
+  assert(!!pipe.archived_at && db.shelf_items.length === before && pr.status === 'active' && /project is untouched/.test(off.said) && db.shelf_log.some((l) => l.item_id === pipe.id && l.kind === 'put_away') && (await tool('shelf', {})).taken_off.some((x) => x.id === pipe.id) && /taken off the shelf/.test(await refused({ action: 'move', item: 'Pipe-sizing calculator', stage: 'book' })), 'shelf take_off: off the shelf, kept, the project untouched');
+  const back = await tool('shelf', { action: 'shelve_project', project: proj.id });
+  assert(!pipe.archived_at && back.item.id === pipe.id && pipe.shape === 'beaker' && db.shelf_log.some((l) => l.item_id === pipe.id && l.kind === 'brought_back') && /back on the shelf/.test(back.said), 'shelf: shelving it again brings the same item back with its history');
+  await tool('shelf', { action: 'take_off', item: pipe.id });
+  await tool('shelf', { action: 'put_back', item: pipe.id });
+  assert(!pipe.archived_at && back.item.history.length >= 3, 'shelf put_back');
+  // another account, and the cost of a call
+  db.shelf_items.push({ id: 'their-item', user_id: '22222222-2222-2222-2222-222222222222', name: 'Theirs', shape: 'book', project_id: null, best: '', cost: '', notes: '', sort: 0, archived_at: null, created_at: ago(1), updated_at: ago(1) });
+  assert(!JSON.stringify(await tool('shelf', {})).includes('Theirs') && /Nothing on the shelf/.test(await refused({ action: 'move', item: 'Theirs', stage: 'beaker' })) && /Nothing on the shelf/.test(await refused({ action: 'take_off', item: 'their-item' })) && globalThis.shelfCalls.every((c) => c.owner === UID), 'another user’s shelf is not read or changed');
+  const real = globalThis.fetch; let n = 0; const cost = {};
+  globalThis.fetch = (u, ...x) => { n += 1; return real(u, ...x); };
+  try { for (const [k, args] of [['list', {}], ['item', { action: 'item', item: kiln.id }], ['move', { action: 'move', item: rain.id, stage: 'business' }], ['log', { action: 'log_progress', item: rain.id, note: 'Called the tank supplier' }]]) { n = 0; await tool('shelf', args); cost[k] = n; } } finally { globalThis.fetch = real; }
+  assert(Object.values(cost).every((v) => v <= 14), `shelf: a handful of requests a call (${Object.entries(cost).map(([k, v]) => `${k} ${v}`).join(', ')})`);
 }
 console.log('ALL PASSED');

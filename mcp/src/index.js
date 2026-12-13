@@ -26,6 +26,7 @@ import { checklistTools } from './checklists.js';
 import { dailyTools } from './daily.js';
 import { sixTools } from './six.js';
 import { bucketsTools } from './buckets.js';
+import { shelfTools } from './shelf.js';
 import { dailiesTools, dailiesFor, dailyOut } from './dailies.js';
 import { describeDaily, readDaily, onDay } from '../../js/daily-rules.js';
 import { settleTools } from './settle.js';
@@ -67,6 +68,7 @@ Events: the user's own calendar entries (an airshow, a trip, an appointment) go 
 Calendars: the other calendars they follow (Google, iCloud, Outlook) are private iCal links kept with the calendars tool (list, add, update, remove); their events show in Forecast. You can save a link the user gives you; links are never returned.
 Settings: the settings tool reads and changes what the app's Settings page holds (default times, the Today tag, review and morning reminders, the sidebar, their own mind sweep prompts); change one only when they ask. API tokens and approved email senders are managed in the app only.
 Dailies: something done every day is a daily checkbox, not a repeating action with a due date (which piles up as overdue). The dailies tool lists today's, ticks them and sets the tier: must = have to, every day (a missed day shows; one of the Daily review's must-dos), should = should, most days (a missed day is an empty dot; never nag), could = could, if I feel like it (a menu of options folded away in Today; never a miss, never asked about). Each day starts fresh and the action stays open. When the user describes a habit or a daily obligation, offer dailies set (or full_review suggest daily) and ask which tier if it isn't plain. Something for once a week (a question they ask themselves, a weekly routine) is a weekly check: dailies set every "week" (or full_review suggest daily "weekly"). It is ticked in the Weekly Review's Weekly checks step, never in Today, and each review starts it fresh. Something for once a quarter (the questions of a quarterly review) is a quarterly check: dailies set every "quarter" (or full_review suggest daily "quarterly"), ticked on the quarterly check-in in Horizons (list_horizons quarterly_checks); once a month is a monthly check: every "month" (or daily "monthly"), ticked on the monthly review (list_horizons monthly_checks); once a year is a yearly check: every "year" (or daily "yearly"), ticked on the yearly review (list_horizons yearly_checks). A check's tick holds half its cycle and lapses; finishing the review starts it fresh at once.
+The shelf (shelf): books, beakers and businesses are three stages in order (planning, building, selling) holding a chosen handful of ideas and projects, each with when it was last worked on; a quiet one reads "gathering dust". The user decides what is on it: never add, move or take off on your own. After real work on a shelved item outside the app, offer shelf log_progress.
 Tech tree (tech_tree): goals and projects linked by what they require, so doing certain things unlocks future things; milestones are conditions the user ticks, destinations are where a branch leads. A locked project belongs on hold and an unlocked one can be started, but only on the user's word: propose links (shown dashed until they accept), say what holding or starting would change, and never do either yourself. Use get with a destination to answer what to work towards next.
 Matrix (Eisenhower): the matrix tool sorts available actions into do / schedule / delegate / park from due dates, flags and goals; the user can override with ★/☆ (mark). Use it when they ask what matters, or to park the neither-urgent-nor-important box in Someday (only what they agree to; unpark undoes).
 Full Review (full_review): when the user wants to go through things together, start or resume a session, give them the app link, and work card by card while they watch it in the app. Turn what they tell you into a suggestion (full_review suggest) that they Submit in the app (or, when they say "submit", call full_review submit to press it for them); draft suggestions ahead for the next cards (upcoming + suggest items) so they can approve quickly. Apply directly (annotate/decide) only when they say to just do it. Important items come first; group cards need their agreement on the proposal. If status says draft_ahead is on (their "Keep Claude ahead" box in the app), keep a suggestion waiting on each of the next 20 cards without being asked, and look again about every 30 seconds while it stays on.
@@ -657,6 +659,7 @@ class Api {
     if (a.outcome !== undefined) patch.outcome = String(a.outcome || '').trim();
     if (a.mac_folder !== undefined) patch.folder_path = String(a.mac_folder || '').trim().slice(0, 500) || null;
     if (a.gain !== undefined) { patch.purpose = String(a.gain || '').trim().slice(0, 2000); patch.purpose_by = a.gain_suggested ? 'agent' : null; }
+    if (a.cost_to_build !== undefined) patch.build_cost = String(a.cost_to_build || '').trim().slice(0, 2000);
     const pick = async (table, key, ref) => {
       if (ref === null || ref === '') return null;
       const rows = await this.q(`${table}?${this.u}&select=id,${key}`);
@@ -2123,6 +2126,7 @@ const TOOLS = [
         outcome: { type: 'string', description: 'What done looks like, e.g. "Final inspection passed, paid in full"' },
         mac_folder: { type: ['string', 'null'], description: 'A folder on the user\'s Mac for its files (support material), e.g. "~/_SYNC/MAGA/_Todo/Bookmarks cleanup"; the app\'s 📂 button opens it. null to clear' },
         gain: { type: 'string', description: 'What doing it gains the user, in their words (one or two sentences). Ask for it; never invent it as theirs — use gain_suggested for your own draft' },
+        cost_to_build: { type: 'string', description: 'What it costs to build, in their words ("about 40 evenings, and $600 of parts"): the shelf\'s second question' },
         gain_suggested: { type: 'boolean', description: 'true when the gain is your suggestion (the app shows "Claude suggested" until the user keeps or edits it)' },
         area: { type: ['string', 'null'], description: 'Area of focus (name or id); null to remove' },
         goal: { type: ['string', 'null'], description: 'Goal it serves (title or id); null to remove' },
@@ -2178,6 +2182,7 @@ const TOOLS = [
         outcome: { type: 'string', description: 'What done looks like, e.g. "Final inspection passed, paid in full"' },
         mac_folder: { type: ['string', 'null'], description: 'A folder on the user\'s Mac for its files (support material), e.g. "~/_SYNC/MAGA/_Todo/Bookmarks cleanup"; the app\'s 📂 button opens it. null to clear' },
         gain: { type: 'string', description: 'What doing it gains the user, in their words (one or two sentences). Ask for it; never invent it as theirs — use gain_suggested for your own draft' },
+        cost_to_build: { type: 'string', description: 'What it costs to build, in their words ("about 40 evenings, and $600 of parts"): the shelf\'s second question' },
         gain_suggested: { type: 'boolean', description: 'true when the gain is your suggestion (the app shows "Claude suggested" until the user keeps or edits it)' },
         area: { type: ['string', 'null'], description: 'Area of focus (name or id); null to remove' },
         goal: { type: ['string', 'null'], description: 'Goal it serves (title or id); null to remove' },
@@ -2565,6 +2570,7 @@ TOOLS.push(...treeTools());
 TOOLS.push(...dailyTools({ OPEN, zonedToIso, localDate, availableTasks, calendar: (api, from, to) => calendarEvents(api, from, to, api.ctx, { sha256Hex }) }));
 TOOLS.push(...sixTools({ localDate, zonedToIso, availableTasks }));
 TOOLS.push(...bucketsTools({ localDate, zonedToIso }));
+TOOLS.push(...shelfTools({ localDate, zonedToIso }));
 TOOLS.push(...horizonsTools({ OPEN, zonedToIso, localDate, availableTasks, calendar: (api, from, to) => calendarEvents(api, from, to, api.ctx, { sha256Hex }) }));
 TOOLS.push(...weeklyTools({ OPEN, zonedToIso, localDate, tool: (name) => TOOLS.find((t) => t.name === name), calendar: (api, from, to) => calendarEvents(api, from, to, api.ctx, { sha256Hex }) }));
 
@@ -2620,7 +2626,7 @@ function projectOut(api, p, folders = []) {
   return {
     id: p.id, name: p.name, status: p.status, kind: p.kind, complete_with_last: p.complete_with_last, flagged: p.flagged,
     notes: p.notes || undefined,
-    outcome: p.outcome || undefined, mac_folder: p.folder_path || undefined, gain: p.purpose || undefined, gain_suggested: p.purpose_by === 'agent' || undefined, principles: p.principles ? p.principles.split('\n').filter(Boolean) : undefined, area_id: p.area_id || undefined, goal_id: p.goal_id || undefined,
+    outcome: p.outcome || undefined, mac_folder: p.folder_path || undefined, gain: p.purpose || undefined, gain_suggested: p.purpose_by === 'agent' || undefined, cost_to_build: p.build_cost || undefined, principles: p.principles ? p.principles.split('\n').filter(Boolean) : undefined, area_id: p.area_id || undefined, goal_id: p.goal_id || undefined,
     folder: (folders.find((f) => f.id === p.folder_id) || {}).name || null,
     defer: localDate(p.defer_at, api.tz), planned: localDate(p.planned_at, api.tz), due: localDate(p.due_at, api.tz),
     estimate_minutes: p.estimate_minutes ?? undefined,

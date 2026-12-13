@@ -543,8 +543,8 @@
   // Mirrors tasks_tree_follow(): moving a task moves its steps.
   function follow(t) { tables.tasks.filter((c) => c.parent_id === t.id).forEach((c) => { if (c.project_id !== t.project_id) { c.project_id = t.project_id; follow(c); } }); }
 
-  // The shelf (books, beakers, businesses): mirrors of the rules its tables would carry (not migrated yet;
-  // see the hand-over notes). An item is a name on one of three shelves, with or without a project; a
+  // The shelf (books, beakers, businesses): mirrors of the rules its tables carry (migration 20261122000001;
+  // the SQL is tested in supabase/tests/shelf.sql). An item is a name on one of three shelves, with or without a project; a
   // project is on the shelf at most once; nothing is deleted (an item is put away). The database, not the
   // caller, writes the history: putting an item on the shelf, every move to another shelf, putting it away
   // and bringing it back each leave a dated row in shelf_log, so the app and the Worker cannot forget to.
@@ -1008,7 +1008,7 @@
         // Mirrors reading_set() / slipbox_from_task() (migration 20261017000001).
         const guessType = (s) => (/\b(watch|video|youtube|film|movie|documentary)\b/i.test(s) ? 'video' : /\b(listen|podcast|episode|audiobook)\b/i.test(s) ? 'podcast' : /\b(book|novel)\b|archive\.org/i.test(s) ? 'book' : /https?:\/\//i.test(s) ? 'article' : /^\s*read\b/i.test(s) ? 'book' : 'other');
         const somedayOf = (create) => { let g = tables.tags.find((x) => !x.parent_id && /^someday/i.test(x.name)); if (!g && create) { g = { ...DEFAULTS.tags(), id: id(), user_id: uid, name: 'Someday', status: 'on_hold', sort: 0, created_at: now() }; tables.tags.push(g); } return g; };
-        // The shelf: what was done lately in each project that is on it, in one read (shelf_activity, to be written:
+        // The shelf: what was done lately in each project that is on it, in one read (mirror of shelf_activity:
         // the app holds only the last day of finished cards). last_done and last_added look back as far as there is.
         if (name === 'shelf_activity') {
           const on = new Set(tables.shelf_items.filter((x) => x.user_id === uid && !x.archived_at && x.project_id).map((x) => x.project_id));
