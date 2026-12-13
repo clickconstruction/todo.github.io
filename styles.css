@@ -2099,6 +2099,8 @@ dialog .ask-pair { display: grid; grid-template-columns: auto 1fr; column-gap: 1
 .sp-list { max-height: 46vh; gap: 0; }
 .sp-group { display: flex; justify-content: space-between; gap: 8px; }
 .sp-group .hint { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.sp-group { align-items: baseline; }
+.sp-others { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .sp-row { display: flex; gap: 10px; align-items: flex-start; padding: 9px 6px; border-bottom: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
 .sp-row.act, .po-item.act { background: var(--surface-2); }
 .sp-row.off { opacity: .5; cursor: default; }

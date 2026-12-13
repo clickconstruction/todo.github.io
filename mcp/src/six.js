@@ -8,12 +8,13 @@ const SIX = 6;
 export function sixTools({ localDate, zonedToIso, availableTasks }) {
   return [{
     name: 'six',
-    description: 'Six, the Ivy Lee list: up to six cards for a day, in order. The first open one is "now"; finished ones stay in place. action: status (default; day today|tomorrow: the list with ranks, gains and what is done, plus suggestions: picks = the cards to offer for the free places, best first, each with why (one short sentence), action (what to do about it) and fact (what says so), the same ones and the same words as the app shows under ✦ Suggest; then overdue and due, flagged, what What now? would pick next. Offer the picks with their reasons and add only what the user chooses) · add (ids, day: to the end, planned for that day) · remove (id, day) · move (id, day, to: top|bottom|up|down or a position 1–6) · tomorrow (id: from today\'s list to the end of tomorrow\'s) · today (id: from tomorrow\'s to today\'s) · carry (what was left of the day before comes to the top of today, once a day; the app does this when today is first opened) · undo_carry. Finishing one is complete_task; a dropped one stays in its place as dropped, not done. Six is the limit on each day.',
+    description: 'Six, the Ivy Lee list: up to six cards for a day, in order. The first open one is "now"; finished ones stay in place. action: status (default; day today|tomorrow: the list with ranks, gains and what is done, plus suggestions: picks = the cards to offer for the free places, best first, each with why (one short sentence), action (what to do about it) and fact (what says so), the same ones and the same words as the app shows under ✦ Suggest; then overdue and due, flagged, what What now? would pick next. Offer the picks with their reasons and add only what the user chooses; when they ask for others, call status again with skip = the ids already offered and not wanted) · add (ids, day: to the end, planned for that day) · remove (id, day) · move (id, day, to: top|bottom|up|down or a position 1–6) · tomorrow (id: from today\'s list to the end of tomorrow\'s) · today (id: from tomorrow\'s to today\'s) · carry (what was left of the day before comes to the top of today, once a day; the app does this when today is first opened) · undo_carry. Finishing one is complete_task; a dropped one stays in its place as dropped, not done. Six is the limit on each day.',
     inputSchema: { type: 'object', properties: {
       action: { type: 'string', enum: ['status', 'add', 'remove', 'move', 'tomorrow', 'today', 'carry', 'undo_carry'], default: 'status' },
       day: { type: 'string', enum: ['today', 'tomorrow'], default: 'today' },
       ids: { type: 'array', items: { type: 'string' } }, id: { type: 'string' },
       to: { type: 'string', description: 'move: top, bottom, up, down or a position 1–6' },
+      skip: { type: 'array', items: { type: 'string' }, description: 'status: ids to leave out of suggestions.picks (cards already offered and passed over), to get the next best ones' },
     } },
     async run(api, a) {
       const action = a.action || 'status';
@@ -103,7 +104,8 @@ export function sixTools({ localDate, zonedToIso, availableTasks }) {
       const free = SIX - items.length;
       // The cards to offer for the free places, with the reason the app gives (js/six-suggest.js); a card on the other day's list is left there.
       const otherDay = new Set(free > 0 ? listOf(await row(outKey === today ? tomorrow : today)) : []);
-      const picks = free > 0 ? suggestSix(pool.filter((t) => !otherDay.has(t.id) && !t.steps_single), { projects, goals, now, day: outKey, today, dayOf: (iso) => localDate(iso, api.tz), timeOf: (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: api.tz }), limit: free }) : [];
+      const passed = new Set(Array.isArray(a.skip) ? a.skip.map(String) : []);
+      const picks = free > 0 ? suggestSix(pool.filter((t) => !otherDay.has(t.id) && !t.steps_single && !passed.has(t.id)), { projects, goals, now, day: outKey, today, dayOf: (iso) => localDate(iso, api.tz), timeOf: (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: api.tz }), limit: free }) : [];
       return {
         day: outKey, which: dayName(outKey), count: items.length, limit: SIX,
         carried_over: carried.size ? [...carried] : undefined,

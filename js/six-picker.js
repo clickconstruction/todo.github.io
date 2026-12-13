@@ -13,6 +13,8 @@
 // Suggested starts with the cards to pick for the free places (js/six-suggest.js), each with its reason
 // as one sentence, the action and the fact underlined; every other row there says its reason the same
 // way. Opened with `suggest`, it shows Suggested whatever place was looked at last, with those ticked.
+// "Suggest others" (o) swaps the unticked ones for the next best, or all of them when none is unticked;
+// a card passed over is not offered again while the sheet is open.
 import { db, esc, byId, isOpen, toast, $, taskSort, tagsFor, tagLabel, sortedTags } from './state.js';
 import { isAvailable, cardBlockers, isSequenceBlocked, sequentialHead, projectOf } from './availability.js';
 import { rankNow } from './whatnow.js';
@@ -44,9 +46,9 @@ const pickable = (t) => isOpen(t) && !t.daily && !t.steps_single;
 export const whyHtml = (parts) => (parts || []).map((x) => (x.u ? `<u>${esc(x.text)}</u>` : esc(x.text))).join('');
 const timeOf = (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 // The cards to suggest for a day's free places, each with its reason. `skip` holds what is on a list already.
-export function suggestionsFor(key, free, skip = new Set()) {
+export function suggestionsFor(key, free, skip = new Set(), taken = {}) {
   const tasks = db.tasks.filter((t) => pickable(t) && isAvailable(t) && !t.in_inbox && !skip.has(t.id));
-  return suggestSix(tasks, { projects: db.projects, goals: db.goals || [], day: key, today: dayKey(new Date()), dayOf: (iso) => dayKey(new Date(iso)), timeOf, limit: Math.min(6, Math.max(0, free)) });
+  return suggestSix(tasks, { projects: db.projects, goals: db.goals || [], day: key, today: dayKey(new Date()), dayOf: (iso) => dayKey(new Date(iso)), timeOf, limit: Math.min(6, Math.max(0, free)), taken });
 }
 
 // Why a card isn't next: what it waits for, the step before it, a date, a person.
@@ -88,7 +90,10 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
   // The picks and the reasons are worked out once per look at the library (again after a card is edited).
   const whyOpts = { projects: db.projects, goals: db.goals || [], day: key, today: dayKey(new Date()), dayOf: (iso) => dayKey(new Date(iso)), timeOf };
   let picked = null;
-  const picks = () => picked || (picked = suggestionsFor(key, free, new Set([...listed, ...other.ids])));
+  const passed = new Set(); // suggested and swapped out: not offered again while the sheet is open
+  const picks = () => picked || (picked = suggestionsFor(key, free, new Set([...listed, ...other.ids, ...passed])));
+  // What "Suggest others" would swap: the unticked suggestions, or every one when none is unticked.
+  const swapping = () => { const cur = picks(); const loose = cur.filter((x) => !st.ticked.includes(x.t.id)); return loose.length ? loose : cur; };
   const why = (t) => whyFor(t, whyOpts).why;
   const dueChip = (t) => (t.due_at ? chip(new Date(t.due_at) < startOfToday() ? 'overdue' : new Date(t.due_at) <= end.today ? 'due today' : `due ${shortDay(t.due_at)}`, 'red') : '');
   const flagChip = (t) => (t.flagged ? chip('🚩 flagged') : '');
@@ -103,7 +108,7 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
     const next = rankNow(avail.filter((t) => !dueIds.has(t.id) && !flagIds.has(t.id)), { projects: db.projects, goals: db.goals || [], endOfToday: end.day, limit: 5 }).items;
     const said = (r) => ({ ...r, why: why(r.t) });
     return [
-      { label: `Suggested for ${which}`, hint: mine.length === 1 ? 'the one to pick, and why' : `the ${mine.length} to pick, and why`, rows: mine.map((x) => ({ ...row(x.t), why: x.why })) },
+      { label: `Suggested for ${which}`, hint: 'and why', others: swapping().length, rows: mine.map((x) => ({ ...row(x.t), why: x.why })) },
       { label: which === 'today' ? 'Overdue and due today' : 'Overdue and due by tomorrow', rows: due.slice(0, 8).map((t) => said(row(t, [dueChip(t), flagChip(t)]))) },
       { label: 'Flagged', rows: flagged.slice(0, 8).map((t) => said(row(t, [dueChip(t), flagChip(t)]))) },
       { label: 'What now? would pick next', rows: next.map(({ t, reasons }) => said(row(t, reasons.filter((r) => r.kind !== 'time').slice(0, 2).map((r) => chip(r.text))))) },
@@ -236,11 +241,12 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
     st.rows = groups.flatMap((g) => g.rows);
     if (!st.rows.length) return `<li class="hint">${words(st.q).length ? 'No matching cards here.' : st.source === 'suggested' ? 'Nothing to suggest. Type to search every open card.' : 'Nothing here right now.'}</li>`;
     let i = -1;
-    return groups.map((g) => `<li class="po-group sp-group">${esc(g.label)}${g.hint ? `<span class="hint">${esc(g.hint)}</span>` : ''}</li>${g.rows.map((r) => { i += 1; return cardHtml(r, i); }).join('')}`).join('');
+    const othersBtn = (g) => (g.others && !words(st.q).length ? `<button type="button" class="link-btn sp-others" data-sp-others title="${g.others === g.rows.length ? 'Another set: these are not offered again while this is open' : 'Swaps the unticked for the next best; the ticked stay'}">↻ Suggest ${g.others} other${g.others === 1 ? '' : 's'}</button>` : '');
+    return groups.map((g) => `<li class="po-group sp-group"><span>${esc(g.label)}${g.hint ? ` <span class="hint">${esc(g.hint)}</span>` : ''}</span>${othersBtn(g)}</li>${g.rows.map((r) => { i += 1; return cardHtml(r, i); }).join('')}`).join('');
   };
   const footHtml = () => {
     const n = st.ticked.length;
-    const keys = `<span class="sp-keys"> · <kbd>↑</kbd> <kbd>↓</kbd> move${treeSource() ? ' · <kbd>←</kbd> <kbd>→</kbd> close, open' : ''} · <kbd>space</kbd> tick · <kbd>⏎</kbd> add · <kbd>e</kbd> edit · <kbd>tab</kbd> next place</span>`;
+    const keys = `<span class="sp-keys"> · <kbd>↑</kbd> <kbd>↓</kbd> move${treeSource() ? ' · <kbd>←</kbd> <kbd>→</kbd> close, open' : ''} · <kbd>space</kbd> tick · <kbd>⏎</kbd> add · <kbd>e</kbd> edit${st.source === 'suggested' && !st.everywhere ? ' · <kbd>o</kbd> others' : ''} · <kbd>tab</kbd> next place</span>`;
     const wide = words(st.q).length && st.source !== 'suggested' ? (st.everywhere ? `<button type="button" class="link-btn" data-sp-narrow>Back to ${esc(placeName())}</button>` : '<button type="button" class="link-btn" data-sp-wide>Search everywhere instead</button>') : '';
     return `${wide ? `<p class="sp-wide">${wide}</p>` : ''}<div class="sp-foot"><span class="hint">${n ? `${n} ticked · ` : ''}${free} place${free === 1 ? '' : 's'} free${keys}</span><button type="button" class="btn" data-sp-cancel>Cancel</button><button type="button" class="btn primary" data-sp-add ${n ? '' : 'disabled'}>Add${n ? ` ${n}` : ''} to ${which}</button></div>`;
   };
@@ -279,6 +285,27 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
     else if (st.ticked.length >= free) { toast(free === 1 ? 'Only one place free' : `Only ${free} places free`); return; }
     else st.ticked.push(id);
     st.active = Math.max(0, st.rows.findIndex((r) => r.t && r.t.id === id));
+    draw();
+  };
+  // Suggest others: the ticked suggestions stay where they are; each of the rest gives its place to the next
+  // best card (two per reason still holds, counting the ones kept). With none unticked, the whole set goes.
+  const others = () => {
+    if (st.source !== 'suggested' || st.everywhere || words(st.q).length) return;
+    const cur = picks();
+    const out = swapping();
+    if (!out.length) return;
+    const keep = cur.filter((x) => !out.includes(x));
+    const taken = {};
+    keep.forEach((x) => { taken[x.kind] = (taken[x.kind] || 0) + 1; });
+    const gone = new Set(out.map((x) => x.t.id));
+    const fresh = suggestionsFor(key, out.length, new Set([...listed, ...other.ids, ...passed, ...cur.map((x) => x.t.id)]), taken);
+    if (!fresh.length) { toast('Nothing else to suggest'); return; }
+    gone.forEach((id) => passed.add(id));
+    st.ticked = st.ticked.filter((id) => !gone.has(id));
+    let n = 0;
+    picked = cur.map((x) => (gone.has(x.t.id) ? fresh[n++] : x)).filter(Boolean);
+    if (suggest) fresh.forEach((x) => { if (st.ticked.length < free) st.ticked.push(x.t.id); });
+    st.active = Math.max(0, picked.findIndex((x) => fresh.includes(x)));
     draw();
   };
   const saveOpen = () => remember({ openProjects: [...st.open.projects].slice(-40), openTags: [...st.open.tags].slice(-40) });
@@ -327,6 +354,7 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
     const el = (sel) => e.target.closest(sel);
     if (el('[data-sp-cancel]')) { close(); return; }
     if (el('[data-sp-add]')) { add(); return; }
+    if (el('[data-sp-others]')) { others(); search.focus(); return; }
     if (el('[data-sp-source]')) { setSource(el('[data-sp-source]').dataset.spSource); return; }
     if (el('[data-sp-sub]')) { st.sub = { ...st.sub, [st.source]: el('[data-sp-sub]').dataset.spSub }; st.active = 0; remember({ sub: st.sub }); draw(); return; }
     if (el('[data-sp-node]')) { setNode(el('[data-sp-node]').dataset.spNode); return; }
@@ -354,6 +382,7 @@ export function openSixPicker({ key, which, free, listed, other, onAdd, onCreate
   form.addEventListener('contextmenu', (e) => { const r = e.target.closest('[data-sp-row]'); if (r) { e.preventDefault(); endHold(); editCard(r.dataset.spRow); } });
   form.onkeydown = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if (e.key === 'o' && !search.value && st.source === 'suggested') { e.preventDefault(); others(); return; }
     if (e.key === 'e' && !search.value) { e.preventDefault(); const r = st.rows[st.active]; if (r && r.t) editCard(r.t.id); return; }
     if (e.key === 'Tab') { e.preventDefault(); const i = SOURCES.findIndex(([k]) => k === st.source); setSource(SOURCES[(i + (e.shiftKey ? SOURCES.length - 1 : 1)) % SOURCES.length][0]); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = st.rows.length; if (n) { st.active = (st.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; draw(); } return; }

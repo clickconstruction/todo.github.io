@@ -227,14 +227,42 @@ async function dayBuckets(check) {
   const before = [...todayRow().focus];
   check('✦ Suggest sits in the bucket Six’s cards land in, and nowhere else', $$('[data-bk="suggest"]').length === 1 && !!$('[data-bk="suggest"]', bk(sixBucket)));
   localStorage.setItem('todo.six.pick', JSON.stringify({ source: 'flagged' }));
+  // a library with more to suggest than the free places, so there are others to ask for
+  const sLike = db.tasks.find((t) => t.id === 't1');
+  const sDay = (d) => { const x = new Date(); x.setDate(x.getDate() + d); x.setHours(17, 0, 0, 0); return x.toISOString(); };
+  [['x1', { due_at: sDay(-1) }], ['x2', { flagged: true }], ['x3', { flagged: true }], ['x4', { planned_at: sDay(-3) }], ['x5', { gain: 'A quiet Saturday' }], ['x6', {}], ['x7', { flagged: true }], ['x8', {}], ['x9', {}]].forEach(([xid, o]) => {
+    const t = { ...sLike, id: xid, title: `Extra ${xid}`, project_id: null, parent_id: null, in_inbox: false, completed_at: null, dropped_at: null, due_at: null, planned_at: null, defer_at: null, scheduled_at: null, flagged: false, gain: null, waiting_on: null, created_at: sDay(-2), updated_at: sDay(-2), ...o };
+    db.tasks.push(t); tb.tasks.push({ ...t });
+  });
   $('[data-bk="suggest"]').click(); await until(() => $('#sheet2').open);
   const sRows = () => { const out = []; let el = $('#sheet2 .sp-group'); for (el = el && el.nextElementSibling; el && el.matches('.sp-row'); el = el.nextElementSibling) out.push(el); return out; };
-  const sIds = sRows().map((r) => r.dataset.spRow);
+  let sIds = sRows().map((r) => r.dataset.spRow);
   check('it opens on the suggestions (whatever place was looked at last), each with a reason: two underlined parts', has('#sheet2 h2', 'suggested for today') && has('#sheet2 .sp-group', 'suggested for today', 'and why') && $('#sheet2 [data-sp-source="suggested"]').classList.contains('on') && sIds.length >= 1 && sIds.length <= 6 - before.length && sRows().every((r) => $$('.sp-why u', r).length === 2 && /\.$/.test($('.sp-why', r).innerText)) && JSON.parse(localStorage.getItem('todo.six.pick')).source === 'flagged', `${sIds.length} of ${6 - before.length}`);
   check('the suggested ones are ticked, so one press adds them', sRows().every((r) => $('.sp-tick', r).classList.contains('on')) && has('#sheet2 [data-sp-add]', `add ${sIds.length} to today`) && !sIds.some((id) => before.includes(id)));
   $(`#sheet2 [data-sp-tick="${sIds[0]}"]`).click(); await wait(50);
   check('unticking one leaves it out', has('#sheet2 [data-sp-add]', sIds.length > 1 ? `add ${sIds.length - 1} to today` : 'add to today') && !$(`#sheet2 [data-sp-tick="${sIds[0]}"]`).classList.contains('on'));
-  $(`#sheet2 [data-sp-tick="${sIds[0]}"]`).click(); await wait(50);
+  // Suggest others: the unticked one gives its place to the next best; the ticked stay
+  const sSeen = new Set(sIds);
+  const sFirst = [...sIds];
+  check('“Suggest others” counts what it would swap: the unticked ones', has('#sheet2 [data-sp-others]', 'suggest 1 other') && !has('#sheet2 [data-sp-others]', 'others'), $('#sheet2 [data-sp-others]') && $('#sheet2 [data-sp-others]').innerText);
+  $('#sheet2 [data-sp-others]').click(); await wait(80);
+  sIds = sRows().map((r) => r.dataset.spRow);
+  check('it swaps only the unticked one, in its place, and the new one comes ticked with its reason', sIds.length === sFirst.length && sIds[0] !== sFirst[0] && !sSeen.has(sIds[0]) && sIds.slice(1).join() === sFirst.slice(1).join() && sRows().every((r) => $('.sp-tick', r).classList.contains('on') && $$('.sp-why u', r).length === 2) && has('#sheet2 [data-sp-add]', `add ${sIds.length} to today`), `${sFirst.join()} → ${sIds.join()}`);
+  sIds.forEach((x) => sSeen.add(x));
+  // with none unticked it is another whole set, and nothing passed over comes back
+  check('with every one ticked it offers to swap them all', has('#sheet2 [data-sp-others]', `suggest ${sIds.length} other`));
+  $('#sheet2 [data-sp-others]').click(); await wait(80);
+  const sSecond = sRows().map((r) => r.dataset.spRow);
+  check('another set: none of them seen before', sSecond.length >= 1 && !sSecond.some((x) => sSeen.has(x)), `${sIds.join()} → ${sSecond.join()}`);
+  sSecond.forEach((x) => sSeen.add(x));
+  let sRepeat = false;
+  for (let n = 0; n < 8 && !has('#toast', 'nothing else to suggest'); n++) { // press until there are no others
+    $('#sheet2 form').dispatchEvent(new KeyboardEvent('keydown', { key: 'o', bubbles: true, cancelable: true })); await wait(80); // the o key does the same
+    if (has('#toast', 'nothing else to suggest')) break;
+    sRows().forEach((r) => { if (sSeen.has(r.dataset.spRow)) sRepeat = true; sSeen.add(r.dataset.spRow); });
+  }
+  sIds = sRows().map((r) => r.dataset.spRow);
+  check('the o key asks too; when there are no others it says so and leaves the last ones', !sRepeat && has('#toast', 'nothing else to suggest') && sIds.length >= 1 && sIds.every((x) => $(`#sheet2 [data-sp-tick="${x}"]`).classList.contains('on')), `${sSeen.size} seen`);
   $('#sheet2 [data-sp-add]').click(); await until(() => sIds.every((id) => todayRow().focus.includes(id) && (todayRow().buckets.of || {})[id] === sixBucket));
   check('adding puts them on today’s list, in that bucket', sIds.every((id) => todayRow().focus.includes(id) && todayRow().buckets.of[id] === sixBucket && !!$(`[data-bk="line"][data-id="${id}"], [data-bk="tick"][data-id="${id}"]`, bk(sixBucket))) && todayRow().focus.length === before.length + sIds.length, JSON.stringify(todayRow().buckets.of));
   await go('#six/today');

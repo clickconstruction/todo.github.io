@@ -2,10 +2,11 @@
 // card (the action) and the fact that says so, the two parts a reader should see first. No imports: the
 // app (js/six-picker.js) and the Worker (mcp/src/six.js) share it, so both say the same thing.
 //
-//   suggestSix(tasks, { projects, goals, now, day, today, dayOf, timeOf, limit, perReason })
+//   suggestSix(tasks, { projects, goals, now, day, today, dayOf, timeOf, limit, perReason, taken })
 //     tasks    cards that could be picked (open, available, not in the Inbox, not on the day already)
 //     day      the list's day ('YYYY-MM-DD'); today the real day; dayOf(iso) → the local day of a time
 //     timeOf   (iso) → '2:30 PM' in the user's time zone
+//     taken    { reason: n } already chosen (cards kept while others are asked for), so two per reason still holds
 //     → [{ t, kind, score, why: [{ text, u }], action, fact, sentence }], best first
 //
 // The ranking is What now?'s (js/whatnow.js): a set time, then due, flagged, planned, a goal, a gain,
@@ -74,13 +75,13 @@ export function whyFor(t, { projects = [], goals = [], now = new Date(), day, to
 }
 
 export function suggestSix(tasks, opts = {}) {
-  const { projects = [], goals = [], limit = 6, perReason = 2 } = opts;
+  const { projects = [], goals = [], limit = 6, perReason = 2, taken = {} } = opts;
   const shared = { ...opts, projectById: new Map(projects.map((x) => [x.id, x])), liveGoals: new Map(goals.filter((g) => !g.status || g.status === 'active').map((g) => [g.id, g])) };
   const ranked = tasks.map((t) => whyFor(t, shared))
     .sort((a, b) => (b.score - a.score) || ((a.t.estimate_minutes || 999) - (b.t.estimate_minutes || 999)) || String(a.t.created_at).localeCompare(String(b.t.created_at)));
   const n = Math.max(0, Math.min(limit, ranked.length));
   const picks = [];
-  const count = {};
+  const count = { ...taken };
   for (const r of ranked) { // the best of each reason first, two at most
     if (picks.length >= n) break;
     if ((count[r.kind] || 0) >= perReason) continue;

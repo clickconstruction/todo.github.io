@@ -1401,6 +1401,9 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
     const dueFirst = db.tasks.some((t) => t.user_id === UID && pk.some((x) => x.id === t.id) && t.due_at && t.due_at < new Date().toISOString());
     assert(!dueFirst || /due/.test(pk[0].why), `six status picks: an overdue card comes first and says so (${pk[0].why})`);
     assert(late && pk[0].why === pk[0].why.trim() && pk[0].why.split('. ').length === 1, 'six status picks: one short sentence');
+    const pk2 = (await tool('six', { skip: pk.map((x) => x.id) })).suggestions.picks;
+    const pk3 = (await tool('six', { skip: [...pk, ...pk2].map((x) => x.id) })).suggestions.picks;
+    assert(pk2.length >= 1 && !pk2.some((x) => pk.some((y) => y.id === x.id)) && !pk3.some((x) => [...pk, ...pk2].some((y) => y.id === x.id)) && pk2.every((x) => x.why && x.action && x.fact), 'six status skip: the next best cards, never one already offered');
   }
   const c = await tool('six', { action: 'carry' });
   assert(c.carried_over.join() === y.join() && c.items[0].id === y[0] && c.items[0].carried_over && c.items[0].rank === 1 && c.now === y[0], 'carry: yesterday\'s open leftovers come first, the done one stays behind');
