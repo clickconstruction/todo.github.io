@@ -152,7 +152,7 @@ async function shelf(check) {
   // an idea with no project: its own answers, saved as typed
   tile('sh6').click(); await until(() => sheet());
   const stages = () => $$('.sf-stage-btn', sheet()).map((b) => `${b.dataset.state}:${b.innerText.replace(/\s+/g, ' ').trim().toLowerCase()}`);
-  check('an idea’s sheet: two panes; the three stages with their labels and dates, its own pressed; the questions; a project to attach later', $('.sf-stage-btn.on', sheet()).dataset.move === 'book' && stages().length === 3 && /^here:book · planning since /.test(stages()[0]) && stages()[1] === 'ahead:beaker · building not yet' && stages()[2] === 'ahead:business · selling not yet' && has('#sheet .sf-pane-stand', 'where it stands', 'last worked on', 'attach a project') && has('#sheet .sf-pane-keep', 'what you decide and keep', 'if i build this, what is the best possible outcome?', 'if i try to build this, what does it cost?', 'nothing is uploaded', 'notes') && !!$('[data-make]', sheet()) && has('#sheet .actions', 'take off the shelf', 'done'), stages().join(' | '));
+  check('an idea’s sheet: two panes; the three stages with their labels and no dates, its own pressed; the questions; a project to attach later', $('.sf-stage-btn.on', sheet()).dataset.move === 'book' && stages().join('|') === 'here:book · planning|ahead:beaker · building|ahead:business · selling' && !/\b(since|reached|not yet)\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec) \d/i.test($('.sf-pane-stand .sf-stage', sheet()).innerText + text('#sheet [data-part=when]')) && has('#sheet .sf-pane-stand', 'where it stands', 'last worked on', 'attach a project') && has('#sheet .sf-pane-keep', 'what you decide and keep', 'if i build this, what is the best possible outcome?', 'if i try to build this, what does it cost?', 'nothing is uploaded', 'notes') && !!$('[data-make]', sheet()) && has('#sheet .actions', 'take off the shelf', 'done'), stages().join(' | '));
   const panes = () => [$('.sf-pane-stand', sheet()).getBoundingClientRect(), $('.sf-pane-keep', sheet()).getBoundingClientRect()];
   check('wide, the panes sit side by side with where it stands on the left', panes()[0].right <= panes()[1].left && Math.abs(panes()[0].top - panes()[1].top) < 2, `${Math.round(panes()[0].right)} ${Math.round(panes()[1].left)}`);
   $('#sheet').style.width = '380px'; await wait(60);
@@ -165,15 +165,15 @@ async function shelf(check) {
   $('[data-move="beaker"]', sheet()).click();
   await until(() => $('.sf-flash [data-undo]', sheet()));
   let moves = t.shelf_log.filter((l) => l.item_id === 'sh6' && l.kind === 'moved');
-  check('the Beaker button moves it and the database writes the dated line', t.shelf_items.find((i) => i.id === 'sh6').shape === 'beaker' && moves.length === 1 && moves[0].from_shape === 'book' && moves[0].to_shape === 'beaker' && hist().includes('became a beaker (building), was a book') && /^reached:book · planning reached /.test(stages()[0]) && stages()[1] === 'here:beaker · building since today' && has('#sheet .sf-flash', 'it is now a beaker (building)') && names('beaker').startsWith('2 m telescope|'), stages().join(' | '));
+  check('the Beaker button moves it and the database writes the dated line', t.shelf_items.find((i) => i.id === 'sh6').shape === 'beaker' && moves.length === 1 && moves[0].from_shape === 'book' && moves[0].to_shape === 'beaker' && hist().includes('became a beaker (building), was a book') && stages()[0] === 'reached:book · planning' && stages()[1] === 'here:beaker · building' && has('#sheet .sf-flash', 'it is now a beaker (building)') && names('beaker').startsWith('2 m telescope|'), stages().join(' | '));
   $('.sf-flash [data-undo]', sheet()).click();
   await until(() => t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && !hist().includes('became a beaker'));
   moves = t.shelf_log.filter((l) => l.item_id === 'sh6' && l.kind === 'moved');
-  check('Undo puts it back and archives the line: nothing is deleted', t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && moves.length === 1 && !!moves[0].archived_at && !hist().includes('became a beaker') && stages()[1] === 'ahead:beaker · building not yet');
+  check('Undo puts it back and archives the line: nothing is deleted', t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && moves.length === 1 && !!moves[0].archived_at && !hist().includes('became a beaker') && stages()[1] === 'ahead:beaker · building');
   // jumping past a stage marks it skipped
   $('[data-move="business"]', sheet()).click();
   await until(() => $('.sf-flash [data-undo]', sheet()) && t.shelf_items.find((i) => i.id === 'sh6').shape === 'business');
-  check('pressed straight to Business, the stage in between reads skipped', stages()[1] === 'skipped:beaker · building skipped' && stages()[2] === 'here:business · selling since today' && /^reached:book/.test(stages()[0]), stages().join(' | '));
+  check('pressed straight to Business, the stage in between reads skipped', stages()[1] === 'skipped:beaker · building skipped' && stages()[2] === 'here:business · selling' && stages()[0] === 'reached:book · planning', stages().join(' | '));
   $('.sf-flash [data-undo]', sheet()).click();
   await until(() => t.shelf_items.find((i) => i.id === 'sh6').shape === 'book' && /^here:book/.test(stages()[0]));
   // a place for its files, typed
@@ -187,7 +187,7 @@ async function shelf(check) {
   // the day of a line, corrected by hand
   $('#sheet [data-part=history] li:last-child [data-when]').click(); await answer('2019');
   await until(() => t.shelf_log.some((l) => l.item_id === 'sh6' && l.kind === 'shelved' && l.at.startsWith('2019')));
-  check('the day a line happened can be corrected, and the shelf button follows', t.shelf_log.some((l) => l.item_id === 'sh6' && l.kind === 'shelved' && R.dayText(l.at) === '2019-01-01') && has('#sheet .sf-stage-btn.on', '2019'), text('#sheet .sf-stage-btn.on'));
+  check('the day a line happened can be corrected: the history follows, and the stage buttons carry no date', t.shelf_log.some((l) => l.item_id === 'sh6' && l.kind === 'shelved' && R.dayText(l.at) === '2019-01-01') && hist().includes('2019') && !/\d/.test($('#sheet .sf-stage').innerText), `${text('#sheet .sf-stage')} · ${hist().slice(0, 80)}`);
   sheet().requestSubmit(); await until(() => !$('#sheet').open);
 
   // a project on the shelf: the answers are the project's own, not a copy

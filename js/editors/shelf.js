@@ -1,7 +1,7 @@
 // The sheet for one thing on the shelf, in two panes as the Delegate dialog has (stacked on a phone, the
-// left one on top). Left, where it stands: its shape and name, the three stages as buttons (each with the
-// day it was reached, "skipped" or "not yet"; a press moves it, which is the way without a drag), when it was
-// last worked on, its project with its next action, and its dated history folded away. Right, what you
+// left one on top). Left, where it stands: its shape and name, the three stages as buttons (no dates: the
+// one it is on is pressed, one it jumped past says "skipped"; a press moves it, which is the way without a
+// drag), how long ago it was last worked on, its project with its next action, and its dated history folded away. Right, what you
 // decide and keep: the two questions, where its files are (device · path), the people on its project, notes.
 // It saves as you type; Done only closes, and "Take off the shelf" puts the item away (nothing is deleted).
 //
@@ -22,18 +22,16 @@ import { fmtDate } from '../dates.js';
 let open = null; // { id, flash, hist, drop, timer, saving }
 const item = () => (open ? byId(db.shelfItems || [], open.id) : null);
 const form = () => $('#sheet form.sf-item');
-// A day in the middle of a sentence: "since today", "since Nov 4".
-const day = (iso) => { const w = fmtDate(iso); return /^(Today|Yesterday|Tomorrow)$/.test(w) ? w.toLowerCase() : w; };
 const PATH_OK = /^(~|\/|[A-Za-z]:[\\/])/;
 
 // ----- the parts, each drawn on its own so a save never replaces the box being typed in -----
 // Two panes, as the Delegate dialog has: on the left where it stands (its stage, when it was last worked on,
 // its project), on the right what you decide and keep (the two questions, files, people, notes).
 function stageHtml(it) {
-  const cur = R.shapeIndex(it.shape);
-  const word = (x) => (x.state === 'here' ? `since ${day(x.at)}` : x.state === 'reached' ? `${R.shapeIndex(x.key) < cur ? 'reached' : 'was here'} ${day(x.at)}` : x.state === 'skipped' ? 'skipped' : 'not yet');
+  // No dates here (Robert, 2026-12-12): the pressed button says where it stands, and the days are in the
+  // history below. Only a stage it jumped past says so in a word.
   return `<div class="sf-stage" role="group" aria-label="Which stage it is at">${R.stagesOf(it, db.shelfLog || []).map((x) => { const s = R.shapeOf(x.key); const on = x.state === 'here';
-    return `<button type="button" class="sf-stage-btn ${x.state}${on ? ' on' : ''}" data-move="${s.key}" data-state="${x.state}" aria-pressed="${on}" ${it.archived_at ? 'disabled' : ''} title="${on ? 'It is here' : `Move it here (${esc(R.stageName(s.key))}), as of today`}">${shapeSvg(s.key, 24)}<span class="sf-stage-name"><b>${s.one}</b> <span class="sf-soft">· ${esc(s.label)}</span></span><span class="sf-stage-sub">${esc(word(x))}</span></button>`; }).join('')}</div>
+    return `<button type="button" class="sf-stage-btn ${x.state}${on ? ' on' : ''}" data-move="${s.key}" data-state="${x.state}" aria-pressed="${on}" ${it.archived_at ? 'disabled' : ''} title="${on ? 'It is here' : `Move it here (${esc(R.stageName(s.key))}), as of today`}">${shapeSvg(s.key, 24)}<span class="sf-stage-name"><b>${s.one}</b> <span class="sf-soft">· ${esc(s.label)}</span></span>${x.state === 'skipped' ? '<span class="sf-stage-sub">skipped</span>' : ''}</button>`; }).join('')}</div>
     ${open.flash ? `<p class="sf-flash" role="status">${esc(open.flash.text)}${open.flash.undo ? ' <button type="button" class="link-btn" data-undo>Undo</button>' : ''}</p>` : ''}`;
 }
 function whenHtml(it, r) {
@@ -45,8 +43,8 @@ function whenHtml(it, r) {
   const what = last.at ? R.whatWords(last) : '';
   const main = dust.dusty ? `<b class="sf-dustword"><span aria-hidden="true">⏳</span> Gathering dust</b> · ${last.at ? `nothing for ${esc(R.spanWords(last.since))}` : `on the shelf ${esc(R.spanWords(last.since))}, no work yet`}`
     : last.at ? `<b>${esc(R.agoWords(last.at))}</b> · ${esc(what)}`
-      : `Not yet. On the shelf since ${esc(day(last.shelved))}`;
-  const lately = [dust.dusty && last.at ? `Last: ${what}, ${day(last.at)}` : '', activity ? (activity.done_recent ? `${activity.done_recent} card${activity.done_recent === 1 ? '' : 's'} done this month` : 'no card done this month') : ''].filter(Boolean).join(' · ');
+      : `Not yet · on the shelf ${esc(R.spanWords(last.shelved))}`;
+  const lately = [dust.dusty && last.at ? `Last: ${what}` : '', activity ? (activity.done_recent ? `${activity.done_recent} card${activity.done_recent === 1 ? '' : 's'} done this month` : 'no card done this month') : ''].filter(Boolean).join(' · ');
   return `<div class="sf-block sf-when${dust.dusty ? ' dusty' : ''}">${label}<p class="sf-recency">${main}</p>${lately ? `<p class="sf-lately">${esc(lately)}</p>` : ''}${log}</div>`;
 }
 function projectHtml(it, p) {
