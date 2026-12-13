@@ -352,18 +352,24 @@ const lit = (id) => { const p = pouring(); return p ? (p.from === id ? ' poured'
 // "2 of 3", its level as the row's own fill, and a mark for its state. With no buckets yet, a plain link.
 // Under the open bucket, one quiet line: what is next in it (the first line not ticked yet).
 export const nextIn = (r) => { const l = r && r.kind !== 'rest' ? (r.lines || []).find((x) => !x.ticked && !x.off) : null; return l ? l.title : ''; };
-export function gaugeHtml() {
-  if (!hasBuckets()) return '<span class="tab-icon">🪣</span><span>Day buckets</span>';
-  const { rows, openId } = frame();
-  return `<span class="gz" role="img" aria-label="${esc(spoken(rows))}">${rows.map((r, i) => `<span class="gz-row ${r.state}${r.id === openId ? ' on' : ''}${r.timing ? ' timing' : ''}${lit(r.id)}" style="--i:${i};--fill:${fillOf(r)}%" title="${esc(`${r.name}: ${WORD[r.state]}`)}"><i class="gz-fill"></i><span class="gz-mark">${MARK[r.state]}</span><span class="gz-name">${esc(r.name)}</span><span class="gz-n">${countOf(r)}</span></span>${r.id === openId && (nextIn(r) || r.state === 'empty') ? `<span class="gz-next" style="--i:${i}">${nextIn(r) ? `next: ${esc(nextIn(r))}` : 'nothing in it yet'}</span>` : ''}`).join('')}</span>`;
-}
-// With the sidebar's Do group folded shut, the group's head still says where the day stands.
-export function miniHtml() {
-  if (!hasBuckets()) return '';
+// The gauge has a fold of its own (the arrow beside "Today"): one line instead of a row per bucket. It is
+// view state of this device, kept in the same set as the sidebar's folded groups (KEY in js/sidebar.js)
+// under 'today'; every writer of the gauge goes through gaugeHtml(), so they all draw the folded form.
+export const gaugeFolded = () => { try { return JSON.parse(localStorage.getItem('todo.nav.collapsed') || '[]').includes('today'); } catch { return false; } };
+// Folded: the open bucket and its count, or "Through the buckets" once only the rest of the lists is left.
+function lineHtml() {
   const { rows, openId } = frame();
   const r = rows.find((x) => x.id === openId);
-  if (!r) return '';
-  return `<span class="gz-mini" title="${esc(`${r.name}: ${WORD[r.state]}`)}">${r.kind === 'rest' ? '✓ through' : `▸ ${countOf(r)}`}</span>`;
+  const row = !r || r.kind === 'rest'
+    ? `<span class="gz-row full" style="--i:0;--fill:100%"${r ? ` title="${esc(`${r.name}: ${WORD[r.state]}`)}"` : ''}><i class="gz-fill"></i><span class="gz-mark">✓</span><span class="gz-name">Through the buckets</span></span>`
+    : `<span class="gz-row ${r.state} on${r.timing ? ' timing' : ''}${lit(r.id)}" style="--i:0;--fill:${fillOf(r)}%" title="${esc(`${r.name}: ${WORD[r.state]}`)}"><i class="gz-fill"></i><span class="gz-mark">${MARK[r.state]}</span><span class="gz-name">${esc(r.name)}</span><span class="gz-n">${countOf(r)}</span></span>`;
+  return `<span class="gz gz-line" role="img" aria-label="${esc(spoken(rows))}">${row}</span>`;
+}
+export function gaugeHtml() {
+  if (!hasBuckets()) return '<span class="tab-icon">🪣</span><span>Day buckets</span>';
+  if (gaugeFolded()) return lineHtml();
+  const { rows, openId } = frame();
+  return `<span class="gz" role="img" aria-label="${esc(spoken(rows))}">${rows.map((r, i) => `<span class="gz-row ${r.state}${r.id === openId ? ' on' : ''}${r.timing ? ' timing' : ''}${lit(r.id)}" style="--i:${i};--fill:${fillOf(r)}%" title="${esc(`${r.name}: ${WORD[r.state]}`)}"><i class="gz-fill"></i><span class="gz-mark">${MARK[r.state]}</span><span class="gz-name">${esc(r.name)}</span><span class="gz-n">${countOf(r)}</span></span>${r.id === openId && (nextIn(r) || r.state === 'empty') ? `<span class="gz-next" style="--i:${i}">${nextIn(r) ? `next: ${esc(nextIn(r))}` : 'nothing in it yet'}</span>` : ''}`).join('')}</span>`;
 }
 // Phones have no sidebar on screen: the same gauge as one strip at the top of Forecast → Today. The open
 // bucket takes the room (name, count, level); the others are a mark each, in order.

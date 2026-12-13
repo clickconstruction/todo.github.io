@@ -111,7 +111,12 @@ async function dayBuckets(check) {
   const bk = (id) => $(`.bk[data-bucket="${id}"]`);
   const today = () => t.daily_reviews.find((r) => r.day === new Date().toLocaleDateString('sv'));
   __resetBuckets(); app.settings.six_evening_minutes = 1439;
-  check('no buckets yet: the sidebar shows a plain link, first in Do', !!gauge() && !gauge().classList.contains('nav-gauge') && has('a[data-nav="buckets"]', 'day buckets') && gauge().nextElementSibling.dataset.nav === 'six');
+  const todayBox = () => $('.tabs .nav-today');
+  const foldBtn = () => $('.nav-today [data-nav-group="today"]');
+  const shown = (el) => !!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0;
+  const doHead = () => $('[data-nav-group="do"]');
+  localStorage.removeItem('todo.nav.collapsed'); (await import('/js/sidebar.js')).applySidebar();
+  check('no buckets yet: the sidebar shows a plain link under Inbox, in no group and with no heading or frame', !!gauge() && !gauge().classList.contains('nav-gauge') && has('a[data-nav="buckets"]', 'day buckets') && gauge().parentElement === todayBox() && !gauge().closest('.nav-group') && todayBox().previousElementSibling.dataset.nav === 'inbox' && todayBox().nextElementSibling.dataset.group === 'do' && shown(gauge()) && !shown($('.nav-today-head')) && !shown(foldBtn()), `${todayBox() && todayBox().className}`);
   await go('#buckets');
   check('no buckets yet: the page offers to set up four', !!$('[data-bk="setup"]') && has('#view', 'each pouring into the next'));
   $('[data-bk="setup"]').click(); await until(() => !!bk(t.day_buckets[0] && t.day_buckets[0].id));
@@ -132,6 +137,28 @@ async function dayBuckets(check) {
   await until(() => !!(todayRow().buckets || {}).lines_carried_at && $$('.gz-row', gauge()).length === 4);
   check('the gauge is in the sidebar on any page: four stepped rows, the open one marked, the rest waiting', rows().length === 4 && /^open on\|.*keep me level 2 of 3/i.test(rows()[0]) && /^waiting\|/.test(rows()[1]) && /^waiting\|/.test(rows()[2]) && /^later\|/.test(rows()[3]) && parseFloat(getComputedStyle($$('.gz-row', gauge())[2]).marginLeft) > parseFloat(getComputedStyle($$('.gz-row', gauge())[1]).marginLeft), rows().join(' / '));
   check('the gauge names what is next in the open bucket and opens the page', has('.gz-next', 'next: lunch away from the desk') && gauge().getAttribute('href') === '#buckets' && /keep me level: filling, 2 of 3/i.test($('.gz', gauge()).getAttribute('aria-label')));
+  // A place of its own: under Inbox, above Do, with a fold of its own. Folding Do leaves it be; pressing it opens the page.
+  const doBox = () => $('.nav-group[data-group="do"]');
+  const folds = () => JSON.parse(localStorage.getItem('todo.nav.collapsed') || '[]');
+  check('with buckets the gauge sits under a “Today” heading, outside every group, its arrow a button apart from the link', shown($('.nav-today-head')) && has('.nav-today-head', 'today') && gauge().parentElement === todayBox() && !gauge().closest('.nav-group') && shown(foldBtn()) && foldBtn().tagName === 'BUTTON' && foldBtn().getAttribute('aria-expanded') === 'true' && !gauge().contains(foldBtn()) && !doHead().contains(gauge()));
+  doHead().click(); await wait(50);
+  check('folding Do hides only Do’s own list: the gauge stays whole and the heading says nothing of buckets', doBox().classList.contains('collapsed') && $('[data-nav="six"]').offsetParent === null && shown(gauge()) && rows().length === 4 && !/\d of \d|through|▸/i.test(text('[data-nav-group="do"] .nav-sum')) && !$('[data-nav-group="do"] .gz-row') && location.hash === '#inbox', text('[data-nav-group="do"]'));
+  gauge().click(); await until(() => location.hash === '#buckets' && !!$('.bk'));
+  check('pressing the gauge opens the page, and Do stays folded', location.hash === '#buckets' && gauge().classList.contains('active') && doBox().classList.contains('collapsed') && rows().length === 4);
+  doHead().click(); await wait(50);
+  await go('#inbox');
+  check('pressing Do again shows its list; the gauge has not moved', !doBox().classList.contains('collapsed') && $('[data-nav="six"]').offsetParent !== null && gauge().parentElement === todayBox() && rows().length === 4);
+  const tall = gauge().offsetHeight;
+  foldBtn().click(); await wait(50);
+  check('the arrow beside Today folds the gauge to one line: the open bucket and its count', foldBtn().getAttribute('aria-expanded') === 'false' && todayBox().classList.contains('folded') && rows().length === 1 && /^open on\|.*keep me level 2 of 3/i.test(rows()[0]) && !$('.gz-next', gauge()) && gauge().offsetHeight < tall / 2 && /keep me level: filling, 2 of 3/i.test($('.gz', gauge()).getAttribute('aria-label')) && location.hash === '#inbox' && !doBox().classList.contains('collapsed'), rows().join(' / '));
+  check('keyboard: the arrow and the link are two stops, the arrow named for what it does', foldBtn().tabIndex === 0 && gauge().tabIndex === 0 && /show every bucket/i.test(foldBtn().getAttribute('aria-label')) && gauge().getAttribute('href') === '#buckets');
+  await go('#forecast');
+  check('the gauge’s fold is remembered on this device, across pages', folds().includes('today') && !folds().includes('do') && rows().length === 1 && todayBox().classList.contains('folded'), localStorage.getItem('todo.nav.collapsed'));
+  gauge().click(); await until(() => location.hash === '#buckets' && !!$('.bk'));
+  check('the one line is still the link to the page', location.hash === '#buckets' && gauge().classList.contains('active') && rows().length === 1);
+  foldBtn().click(); await wait(50);
+  check('…and the arrow shows every bucket again', rows().length === 4 && foldBtn().getAttribute('aria-expanded') === 'true' && /fold today’s buckets to one line/i.test(foldBtn().getAttribute('aria-label')) && !folds().includes('today') && location.hash === '#buckets');
+  await go('#inbox');
   check('yesterday’s leftovers came over once: the open card to the day’s list in its bucket, the unticked one-off label as a new line', todayRow().focus[0] === 't11' && todayRow().buckets.of.t11 === 'bk2' && tb.day_bucket_lines.filter((l) => l.carried_from === 'ln4' && l.day === todayRow().day).length === 1 && !tb.day_bucket_lines.some((l) => l.carried_from === 'ln5'), JSON.stringify(todayRow().buckets.of));
   await go('#buckets');
   check('the page: a notice with Undo, the buckets stepped further in, a later one waiting with its lines', has('.six-carried', '1 card and 1 label came over from yesterday') && !!$('[data-bk="uncarry"]') && bk('bk1').classList.contains('on') && bk('bk2').classList.contains('waiting') && $$('.bk-line', bk('bk2')).length === 4 && parseFloat(getComputedStyle(bk('bk2')).marginLeft) > parseFloat(getComputedStyle(bk('bk1')).marginLeft) && has('.bk[data-bucket="bk2"]', 'after “keep me level”') && !has('.bk[data-bucket="bk2"]', 'opens after'), bk('bk2').className);
@@ -213,6 +240,13 @@ async function dayBuckets(check) {
   await go('#inbox'); elsewhere(false); await until(() => /^open on/.test(rows()[0] || ''), 2500);
   check('on another page only the gauge follows', /^open on/.test(rows()[0]) && location.hash === '#inbox', rows().join(' / '));
   elsewhere(true); await until(() => /^full/.test(rows()[0] || ''), 2500);
+  foldBtn().click(); await wait(50);
+  const lineWas = rows().join();
+  check('folded with every bucket full or set aside, the one line says the day is through', rows().length === 1 && /^full\|.*through the buckets/i.test(rows()[0]), lineWas);
+  elsewhere(false); await until(() => rows().length === 1 && /^open on/.test(rows()[0] || ''), 2500);
+  check('folded, the gauge still follows a change made elsewhere, as one line', rows().length === 1 && /^open on\|.*keep me level/i.test(rows()[0]) && location.hash === '#inbox', `${lineWas} → ${rows().join()}`);
+  elsewhere(true); await until(() => rows().join() === lineWas, 2500);
+  foldBtn().click(); await wait(50);
   window.__bkLookMs = 0; await go('#buckets');
   // ✦ Suggest: the cards to pick for the free places, each with its reason as one sentence (js/six-suggest.js)
   const S = await import('/js/six-suggest.js');
@@ -275,7 +309,11 @@ async function dayBuckets(check) {
   await go('#buckets');
   // Customize hides it
   app.settings = { ...app.settings, sidebar: { hidden: ['buckets'] } }; (await import('/js/router.js')).render(); await wait(50);
-  check('Customize → Hide takes the gauge out of the sidebar', gauge().classList.contains('nav-hidden') && getComputedStyle(gauge()).display === 'none');
+  check('Customize → Hide takes the gauge out of the sidebar, heading and arrow too', gauge().classList.contains('nav-hidden') && getComputedStyle(gauge()).display === 'none' && getComputedStyle(todayBox()).display === 'none' && !shown($('.nav-today-head')) && !shown(foldBtn()));
+  doHead().click(); await wait(50); await go('#inbox');
+  check('hidden stays hidden with Do folded: nothing of the buckets is drawn anywhere in the sidebar', doBox().classList.contains('collapsed') && !shown(gauge()) && !shown(foldBtn()) && !/\d of \d|through|▸/i.test(text('[data-nav-group="do"]')), text('[data-nav-group="do"]'));
+  doHead().click(); await wait(50);
+  localStorage.removeItem('todo.nav.collapsed');
   app.settings = { ...app.settings, sidebar: {} }; __resetBuckets(); window.__bkTickMs = 0;
   await wait(350); window.__sixPollMs = 0; // the poll has seen the page is no longer Six and stopped
 }
@@ -2552,9 +2590,10 @@ async function sidebar(check) {
   check('hide Nearby: gone from the sidebar, saved to the account', $('[data-nav="nearby"]').classList.contains('nav-hidden') && T().user_settings[0].sidebar.hidden.includes('nearby'));
   $('#sheet [data-nav-move="flagged"][data-dir="-1"]').click(); await until(() => ((T().user_settings[0] || {}).sidebar?.order || {}).do);
   await until(() => T().user_settings[0].sidebar.order.do.indexOf('flagged') < T().user_settings[0].sidebar.order.do.indexOf('matrix'));
-  $('#sheet [data-nav-move="flagged"][data-dir="-1"]').click(); await until(() => T().user_settings[0].sidebar.order.do[3] === 'flagged');
+  $('#sheet [data-nav-move="flagged"][data-dir="-1"]').click(); await until(() => T().user_settings[0].sidebar.order.do[2] === 'flagged');
   const o2 = $$('.nav-group[data-group="do"] [data-nav]').map((a) => a.dataset.nav);
-  check('▲ moves Flagged above What now? (Day buckets, Six and Forecast stay first)', o2.indexOf('flagged') < o2.indexOf('now') && o2.slice(0, 3).join() === 'buckets,six,forecast' && T().user_settings[0].sidebar.order.do[3] === 'flagged', o2.join());
+  check('▲ moves Flagged above What now? (Six and Forecast stay first)', o2.indexOf('flagged') < o2.indexOf('now') && o2.slice(0, 2).join() === 'six,forecast' && T().user_settings[0].sidebar.order.do[2] === 'flagged', o2.join());
+  check('Customize: Day buckets is listed on its own above the groups, to hide or show but not to move', !!$('#sheet [data-nav-toggle="buckets"]') && !$('#sheet [data-nav-move="buckets"]') && /^today/i.test($('#sheet .po-group').textContent.trim()) && $('#sheet [data-nav-toggle="buckets"]').closest('ul') === $('#sheet .nav-custom-list'), $('#sheet .po-group').textContent);
   const pin = $('#sheet [data-nav-pin="psB"]'); pin.checked = true; pin.dispatchEvent(new Event('change', { bubbles: true }));
   await until(() => T().perspectives.find((x) => x.id === 'psB').pinned);
   check('pin a perspective: it joins Do', has('.nav-group[data-group="do"]', 'errands run'));
@@ -2562,7 +2601,12 @@ async function sidebar(check) {
   $('#sheet').close();
   $('#more-tab').click(); await wait(100);
   check('More sheet: same groups, hidden views still there', has('#sheet', 'do', 'organize', 'lists', 'reflect', 'nearby', 'mind sweep', 'errands run', 'settings') && !$('#sheet a[href="#forecast"]'), text('#sheet').slice(0, 200));
+  check('More sheet: Day buckets is still listed, first under Do', $$('#sheet .more-links')[0].firstElementChild.getAttribute('href') === '#buckets' && has('#sheet', 'day buckets'), $$('#sheet .more-links')[0].firstElementChild.outerHTML.slice(0, 120));
   $('#sheet').close();
+  // An order saved when Day buckets was a row of Do names it still: it is passed over, and nothing breaks.
+  app.settings = { ...app.settings, sidebar: { ...app.settings.sidebar, order: { do: ['buckets', 'nearby', 'six'] } } }; (await import('/js/sidebar.js')).applySidebar();
+  const o3 = $$('.nav-group[data-group="do"] [data-nav]').map((a) => a.dataset.nav);
+  check('an order saved when Day buckets was in Do still works: the rest follow it and the gauge stays in its own place', o3.slice(0, 2).join() === 'nearby,six' && !o3.includes('buckets') && $('a[data-nav="buckets"]').parentElement.classList.contains('nav-today') && $('.nav-today').nextElementSibling === $('.nav-group[data-group="do"]'), o3.join());
   $('.nav-customize').click(); await wait(100);
   $('#sheet [data-nav-reset]').click(); await until(() => !Object.keys((T().user_settings[0] || {}).sidebar || {}).length);
   check('Reset to default', !$('[data-nav="nearby"]').classList.contains('nav-hidden') && Object.keys(T().user_settings[0].sidebar).length === 0);

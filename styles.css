@@ -1415,8 +1415,8 @@ a.btn { display: inline-block; text-decoration: none; } /* inline, an anchor's p
 .gain-field textarea, .gain-quick input, .gain-card input, .gain-cost textarea { color: var(--text); min-height: 44px; }
 
 /* Sidebar: GTD groups, compact rows, collapsible (phones: groups flatten into the tab bar) */
-.nav-group, .nav-items { display: contents; }
-.nav-tools, .nav-head, .nav-foot, .nav-customize { display: none; }
+.nav-group, .nav-items, .nav-today { display: contents; }
+.nav-tools, .nav-head, .nav-foot, .nav-customize, .nav-today-head { display: none; }
 @media (min-width: 900px) {
   .tabs { gap: 1px; padding: 16px 10px 12px; }
   .tabs a { padding: 6px 10px; font-size: 14px; border-radius: 8px; gap: 9px; }
@@ -1439,6 +1439,15 @@ a.btn { display: inline-block; text-decoration: none; } /* inline, an anchor's p
   .nav-head .nav-sum .badge { font-size: 10px; letter-spacing: 0; }
   .nav-chev { width: 12px; text-align: center; transition: transform .15s; }
   .nav-group.collapsed .nav-chev { transform: rotate(-90deg); }
+  /* Today: the day's buckets, in no group (folding Do leaves them be). The arrow folds the gauge to one line. */
+  .nav-today { display: block; }
+  .nav-today.nav-hidden { display: none; }
+  .nav-today.has .nav-today-head { display: flex; align-items: center; margin-top: 10px; padding: 0 2px 0 10px;
+    color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .nav-today-fold { display: grid; place-items: center; width: 28px; height: 24px; margin-left: auto; padding: 0; background: none; border: none; border-radius: 6px;
+    color: inherit; font: inherit; cursor: pointer; }
+  .nav-today-fold:hover { color: var(--text); background: var(--surface-2); }
+  .nav-today.folded .nav-chev { transform: rotate(-90deg); }
   .nav-foot { display: flex !important; flex-direction: column; gap: 1px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); }
   .nav-customize { display: block !important; background: none; border: none; color: var(--muted); font: inherit; font-size: 12px; text-align: left; padding: 4px 10px; cursor: pointer; }
   .nav-customize:hover { color: var(--accent); }
@@ -2498,7 +2507,7 @@ body:has(.tb-bar:not([hidden])) .toast { bottom: auto; top: calc(env(safe-area-i
 .gz-row.timing .gz-n::before, .bs-seg.timing .bs-n::before { content: ''; display: inline-block; width: 5px; height: 5px; margin-right: 4px; border-radius: 50%; background: var(--accent); vertical-align: middle; animation: bk-blink 1.4s ease-in-out infinite; }
 @keyframes bk-blink { 50% { opacity: .25; } }
 .gz-next { margin: -1px 0 1px calc(var(--i) * 6px + 20px); font-size: 10.5px; font-weight: 500; line-height: 1.25; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.gz-mini { margin-right: 6px; font-size: 10.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--accent); white-space: nowrap; }
+.gz-line .gz-row.on { box-shadow: none; } /* folded to one line: the link's own border is the frame */
 .gz-row.rest .gz-fill { background: color-mix(in srgb, var(--ok) 16%, transparent); }
 
 /* The strip (phones, top of Forecast → Today): the open bucket takes the room, the others are a mark each. */
