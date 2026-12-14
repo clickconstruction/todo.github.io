@@ -47,7 +47,7 @@ function inMemoryWork() {
 }
 // → '' when safe, otherwise why not (for tests and the console).
 export function busyReason({ forced = false } = {}) {
-  if (typing()) return 'typing';
+  if (typing() || document.querySelector('[data-tree-map]')?.mapBusy?.()) return 'typing';
   if (panelDirty()) return 'unsaved';
   if (inflight.n > 0) return 'saving';
   if (U.importBusy && U.importBusy()) return 'import'; // never, not even forced

@@ -6,6 +6,12 @@ A GTD (Getting Things Done) to-do app at **[todotooling.com](https://todotooling
 - **The data** lives in Supabase (Postgres with row-level security, so each person only sees their own).
 - **Claude** connects through the MCP server at `https://mcp.todotooling.com/mcp`, so it can capture, clarify, plan and review with you.
 
+## Interactive Tech Tree
+
+Open [Horizons → Tech Tree](https://todotooling.com/#horizons/tree) and choose a tree with stages. Right-click in a stage to add a card with a description. On a phone, tap the plus beside the stage. Tap an item to edit its text or add a step before, after or alongside it. Drag a dot to another item or onto blank space. Classic keeps the original stage management controls.
+
+Dependencies and completions apply across the app. Undoing a new item removes its placement and its new link, keeping the item in the library. The last ten text revisions and in-progress markers are local to this browser and account. Starting a held project changes its actual status. Trace a destination to find available steps, then review and save up to six cards for today. The planner preserves existing picks from other trees.
+
 ## What it does
 
 - **Capture anywhere:** the Inbox, email (send or BCC `inbox@todotooling.com`), an iPhone Shortcut, the share sheet of a phone with the app installed (text, a link or a file lands in the Inbox), or Claude.

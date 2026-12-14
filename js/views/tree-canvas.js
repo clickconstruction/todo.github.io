@@ -10,6 +10,7 @@
 // A drag is never interrupted: it listens on the window and is put back after a redraw (applyDrag), and this
 // file's own draw() waits for it to end.
 import { db, app, sb, run, esc, byId, toast, openSheet, ask, syncRow, inflight, $ } from '../state.js';
+import { mountTreeMap } from './tree-map.js';
 import { fmtDate } from '../dates.js';
 import { keyOf, live, opensWith, wouldLoop, cardTrouble, cardLockTrouble, stageBoard, placeAt, boardSnap, boardDiff, drawFrom } from '../tree-rules.js';
 import { treeOf, freshTree, cardById, addLink, removeLink, offerHold, achieve, setProject, rowsFor, rowsHtml, words, short, TYPE, hrefOf, treeSummary } from './tree.js';
@@ -55,7 +56,7 @@ const onTreePage = () => location.hash.startsWith('#horizons/tree');
 const busyNow = () => {
   const el = document.activeElement;
   const typing = !!el && !!el.tagName && (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable) && !(el.closest('dialog') && !el.closest('dialog').open);
-  return typing || !!S.drag || !!document.querySelector('dialog[open]') || !!document.querySelector(':active');
+  return typing || !!document.querySelector('[data-tree-map]')?.mapBusy?.() || !!S.drag || !!document.querySelector('dialog[open]') || !!document.querySelector(':active');
 };
 const quiet = async (q) => { try { const { data, error } = await q; return error ? null : data || []; } catch { return null; } };
 // Rows by id, 150 ids a request (an address has a length); null when any part could not be read.
@@ -82,9 +83,9 @@ function lookStamp() {
     rows(db.treeStages, (s) => [s.id, s.tree_id, s.name, s.sort]),
     rows(db.treeItems, (x) => [x.id, x.tree_id, x.stage_id, x.row, x.item_kind, x.item_id]),
     rows(db.treeLinks, (l) => [l.id, l.state, l.node_kind, l.node_id, l.requires_kind, l.requires_id, l.requires_title || '', l.why || '']),
-    named.goal.map((id) => byId(db.goals || [], id)).filter(Boolean).map((g) => [g.id, g.title, g.kind, g.status]).sort(),
-    named.project.map((id) => byId(db.projects, id)).filter(Boolean).map((p) => [p.id, p.name, p.status]).sort(),
-    named.task.map(cardById).filter(Boolean).map((c) => [c.id, c.title, c.project_id, !!c.completed_at, !!c.dropped_at]).sort(),
+    named.goal.map((id) => byId(db.goals || [], id)).filter(Boolean).map((g) => [g.id, g.title, g.kind, g.status, g.why]).sort(),
+    named.project.map((id) => byId(db.projects, id)).filter(Boolean).map((p) => [p.id, p.name, p.status, p.notes]).sort(),
+    named.task.map(cardById).filter(Boolean).map((c) => [c.id, c.title, c.notes, c.project_id, !!c.completed_at, !!c.dropped_at]).sort(),
     (db.taskWaits || []).filter((w) => cards.has(w.task_id)).map((w) => `${w.task_id}>${w.waits_for}`).sort(),
   ]);
 }
@@ -253,7 +254,9 @@ function nodeHtml(c, board) {
     ${node.state === 'ready' ? `<button class="btn small primary" data-tt="start" data-key="${node.key}">Start it</button>` : ''}</span>
     <span class="tb-handle" data-tb-handle aria-hidden="true" title="Drag onto what this comes before"></span></div>`;
 }
+let classic = false;
 export function viewBoard(t) {
+  if (!classic && stagesOf(t.id).length) return `<div data-tree-map="${esc(t.id)}" data-user="${esc(app.user.id)}"></div>`;
   const board = boardOf(t);
   const tree = treeOf();
   const cols = board.stages.length;
@@ -278,6 +281,7 @@ export function viewBoard(t) {
   const strip = board.stages.map((s) => `<button class="tb-pill ${s.cleared ? 'cleared' : ''} ${board.current && board.current.stage.id === s.stage.id ? 'here' : ''}" data-tb="jump" data-stage="${s.stage.id}"><i style="width:${s.total ? Math.round((s.done / s.total) * 100) : 0}%"></i><span>${esc(s.stage.name)}</span><em>${s.cleared ? '✓' : s.total ? `${n(s.done)}/${n(s.total)}` : '–'}</em></button>`).join('<span class="tb-pill-join" aria-hidden="true"></span>');
   return `<a class="back" href="#horizons/tree">‹ Trees</a>
     <div class="view-head"><h1 class="horizons"><button class="tb-name" data-tb="rename-tree" title="Rename this tree">${esc(t.name)}</button></h1><span class="head-actions"><button class="btn small" data-tb="add-stage">+ Stage</button>
+      ${cols ? '<button class="btn small primary" data-tb="interactive">Interactive map</button>' : ''}
       <details class="tb-menu tb-menu-tree"><summary class="btn small" aria-label="More for this tree">⋯</summary><div class="tb-menu-list"><button data-tb="rename-tree">Rename</button><a href="#horizons/tree/all">See the whole tree</a><button data-tb="tree-away">Put this tree away</button></div></details></span></div>
     <p class="hint tb-counts">${board.total ? `${n(board.done)} of ${n(board.total)} done · ${n(open)} open now · ${n(locked)} locked` : 'Nothing on this tree yet: press + in a stage.'}${dashed ? ` · ${plural(dashed, 'proposed link')}, dashed: select one to accept or dismiss` : ''}</p>
     <div class="tb-wrap" data-tb-board="${t.id}">
@@ -359,6 +363,16 @@ export function mountBoard() {
   ensureWatch();
   const wrap = $('[data-tb-board]');
   if (sizeWatch) { sizeWatch.disconnect(); sizeWatch = null; }
+  const host = $('[data-tree-map]');
+  if (host) {
+    S.sel = S.pick = null;
+    mountTreeMap(host, {
+      board: boardOf, place, trouble: linkTrouble, done: markDone, open: openItem,
+      classic: () => { classic = true; draw(); },
+      manage: (act, id) => act === 'stage' ? addStage(currentTree()) : renameStage(id),
+    });
+    return;
+  }
   if (!wrap) { S.sel = null; S.pick = null; return; }
   const t = boardById(wrap.dataset.tbBoard);
   if (!t) return;
@@ -787,6 +801,7 @@ function openAdd(t, stageId) {
 // ---------- clicks ----------
 export async function boardAction(el, e) {
   const a = el.dataset.tb;
+  if (a === 'interactive') { classic = false; draw(); return; }
   if (a === 'new-tree') { openNewTree(); return; }
   const t = currentTree();
   if (!t) return;

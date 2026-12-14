@@ -1991,6 +1991,8 @@ dialog .ask-pair { display: grid; grid-template-columns: auto 1fr; column-gap: 1
 .hz-across { margin-top: 0; }
 .hz-across .hz-alt { font-size: 20px; line-height: 1; }
 @media (min-width: 900px) { body.wide-view .view { max-width: 1240px; } }
+body.wide-view #view:has(> [data-tree-map]) { padding: 0; max-width: none; }
+body:has([data-tree-map]) :is(.fab, .search-fab) { display: none; }
 /* Tech tree: the linker (two browsers side by side) */
 @media (min-width: 900px) { .sheet.wide { max-width: 920px; } }
 .tl-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

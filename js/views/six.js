@@ -67,7 +67,7 @@ async function reload(keys) {
   keys.forEach((key) => { const have = rows.find((x) => x.day === key); const local = rowFor(key); if (have) { if (local) Object.assign(local, have); else db.dailyReviews.unshift(have); } else if (local && !local.id) db.dailyReviews.splice(db.dailyReviews.indexOf(local), 1); });
 }
 // On a day's list means planned for that day, so Forecast and Today agree with it.
-async function planFor(t, key) {
+export async function planFor(t, key) {
   if (t.planned_at && dayKey(new Date(t.planned_at)) === key) return;
   const [row] = await run(sb.from('tasks').update({ planned_at: atDefaultTime(dayOf(key), 'planned_at').toISOString() }).eq('id', t.id).select());
   syncRow('tasks', t, row);

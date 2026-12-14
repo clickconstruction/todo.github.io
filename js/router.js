@@ -80,7 +80,11 @@ export function render() {
   const html = focused ? withFocus(() => (VIEWS[view] || viewInbox)(...args)) : (VIEWS[view] || viewInbox)(...args);
   const banner = focused ? `<div class="focus-banner" role="status"><span>🎯 Focused on <b>${esc(focusLabel())}</b></span>
     <span><button class="link-btn" data-act="focus">Change</button><button class="link-btn" data-act="unfocus">Unfocus</button></span></div>` : '';
-  $('#view').innerHTML = banner + html;
+  // Keep the map's inspector, drag and unsaved plan mounted across same-tree refreshes.
+  const map = $('#view > [data-tree-map]');
+  if (!map || !html.startsWith('<div data-tree-map=') || map.dataset.treeMap !== args[1] || map.dataset.user !== app.user.id) {
+    $('#view').innerHTML = banner + html;
+  }
   // No capture box is a sign-in field: password managers take a lone text box in a form for a username (one offered
   // the saved login in the mind sweep), and each reads its own attribute to leave a field alone.
   $('#view').querySelectorAll('form.capture input[type="text"]').forEach(noFill);
