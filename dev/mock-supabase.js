@@ -1218,7 +1218,10 @@
           if (!card || !src?.focus.includes(card.id) || card.completed_at || card.dropped_at || card.scheduled_at !== args.p_original ||
               (card.scheduled_minutes || 30) !== args.p_minutes) return fail('The card changed. Check its time and try again.');
           const start = Date.parse(args.p_start), end = start + args.p_minutes * 60000;
-          const day = new Date(Date.parse(args.p_day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+          const day = new Date(start).toLocaleDateString('sv', { timeZone: args.p_zone });
+          const backward = day < args.p_day;
+          if (Math.abs(Date.parse(day) - Date.parse(args.p_day)) !== 86400000) return fail('Choose a time on the adjacent day.');
+          if (backward && start < Date.now()) return fail('That start time has passed. Choose a later time today.');
           const busy = [
             ...tables.tasks.filter(t => t.user_id === uid && t.id !== card.id && t.scheduled_at && !t.completed_at && !t.dropped_at)
               .map(t => ({ start: t.scheduled_at, end: new Date(Date.parse(t.scheduled_at) + (t.scheduled_minutes || 30) * 60000).toISOString() })),
@@ -1228,7 +1231,7 @@
           let dst = tables.daily_reviews.find(r => r.user_id === uid && r.day === day);
           if (!dst) { dst = { ...DEFAULTS.daily_reviews(), id: id(), user_id: uid, day, created_at: now() }; tables.daily_reviews.push(dst); }
           if (!dst.focus.includes(card.id)) {
-            if (dst.focus.length >= 6) return fail('Tomorrow already has six.');
+            if (dst.focus.length >= 6) return fail(backward ? 'Today already has six.' : 'Tomorrow already has six.');
             dst.focus.push(card.id);
           }
           src.focus = src.focus.filter(x => x !== card.id);

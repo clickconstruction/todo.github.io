@@ -16,7 +16,7 @@ import { fieldPreferences, fieldBadge, openFieldPreferences, preferenceButton, t
 import { gainOf } from '../gain.js';
 import { titleHtml } from '../rows.js';
 import { localTz } from '../repeat.js';
-import { openSchedule, tomorrowStart } from '../editors/schedule.js';
+import { openSchedule, timeboxMoveStart } from '../editors/schedule.js';
 import { rowFor } from './daily.js';
 import { openSixPicker } from '../six-picker.js';
 import { hasBuckets, bucketOfCard } from '../buckets.js';
@@ -357,8 +357,8 @@ export async function sixAction(el) {
   }
   if (a === 'keep-gain') { const [row] = await run(sb.from('tasks').update({ gain_by: null }).eq('id', t.id).select()); syncRow('tasks', t, row); toast('Gain kept'); app.render(); return; }
   if (i < 0) return;
-  if (a === 'tomorrow' && t.scheduled_at && isOpen(t)) {
-    await moveTimebox(t, key, keyOf('tomorrow'));
+  if ((a === 'tomorrow' || a === 'today') && t.scheduled_at && isOpen(t)) {
+    await moveTimebox(t, key, a);
     return;
   }
   if (a === 'up' && i > 0) put(key, move(list, i, i - 1));
@@ -382,22 +382,24 @@ export async function sixAction(el) {
   app.render();
   await save(key);
 }
-// Only the explicit Tomorrow action carries the block. An alternative is a proposal until confirmed.
+// Explicit moves between Six lists carry the block. An alternative is a proposal until confirmed.
 let moving = false;
-async function moveTimebox(t, from, to) {
+async function moveTimebox(t, from, direction) {
+  const to = keyOf(direction);
+  const fullMessage = direction === 'today' ? 'Today already has six' : 'Tomorrow already has six';
   if (moving || from === to) return;
   const hash = location.hash;
   const original = t.scheduled_at, minutes = t.scheduled_minutes || 30;
   const full = () => { const ids = listOf(to); return ids.length >= SIX && !ids.includes(t.id); };
-  if (full()) { toast('Tomorrow already has six'); return; }
+  if (full()) { toast(fullMessage); return; }
   moving = true;
   try {
     const conflicts = [];
     while (true) {
-      const start = await tomorrowStart(t.id, original, minutes, to, conflicts, hash);
+      const start = await timeboxMoveStart(t.id, original, minutes, to, conflicts, hash);
       if (!start || location.hash !== hash) return;
-      if (full()) { toast('Tomorrow already has six'); return; }
-      if (keyOf('today') !== from || !listOf(from).includes(t.id)) { toast('The list changed. Please try again.'); return; }
+      if (full()) { toast(fullMessage); return; }
+      if (keyOf(direction) !== to || !listOf(from).includes(t.id)) { toast('The list changed. Please try again.'); return; }
       const result = await run(sb.rpc('six_move_timebox', {
         p_task: t.id, p_day: from, p_start: start.toISOString(), p_zone: localTz(),
         p_original: original, p_minutes: minutes
@@ -408,7 +410,7 @@ async function moveTimebox(t, from, to) {
       syncRow('tasks', t, result.task);
       flash(t.id);
       app.render();
-      toast(`Moved to tomorrow · ${fmtHM(start)}–${fmtHM(start.getTime() + minutes * 60000)}`);
+      toast(`Moved to ${direction} · ${fmtHM(start)}–${fmtHM(start.getTime() + minutes * 60000)}`);
       return;
     }
   } catch (error) {

@@ -60,7 +60,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, sixTomorrow, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, sixTomorrow, sixToday, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -1278,6 +1278,54 @@ async function sixTomorrow(check) {
     send(d.id); await until(() => $('#sheet').open);
     check('waits for a subscribed calendar before moving', $('#sheet').open && !!chosen() && d.scheduled_at === at(today, 14) && source().includes(d.id));
   } finally { $('#sheet').close(); delete window.__calendarFetch; await wait(60); }
+}
+
+// Tomorrow → Today, including when the original start has already passed.
+async function sixToday(check) {
+  const { dayKey } = await import('/js/gtd.js');
+  const { startOfToday, addDays } = await import('/js/dates.js');
+  const { loadAll } = await import('/js/data.js');
+  const t = T(), today = startOfToday(), tomorrow = addDays(today, 1);
+  const at = (day, h, m = 0) => { const d = new Date(day); d.setHours(h, m, 0, 0); return d.toISOString(); };
+  const cards = t.tasks.filter(x => !x.completed_at && !x.dropped_at && !x.parent_id && !x.in_inbox).slice(0, 4);
+  const [a, b, c, d] = cards;
+  cards.forEach((card, i) => {
+    card.scheduled_at = card.planned_at = at(tomorrow, [16, 9, 14, 11][i]);
+    card.scheduled_minutes = 45;
+  });
+  const row = (day, focus) => ({ id: dayKey(day), user_id: 'u1', day: dayKey(day), focus, carried: [], carried_at: new Date().toISOString() });
+  t.daily_reviews = [row(today, []), row(tomorrow, cards.map(card => card.id))];
+  const dest = () => t.daily_reviews[0].focus, source = () => t.daily_reviews[1].focus;
+  t.events.push({ id: 'visit', user_id: 'u1', title: 'Visit', starts_at: at(today, 14, 30), ends_at: at(today, 15), all_day: false });
+  const send = card => $(`[data-six="today"][data-id="${card.id}"]`).click();
+  const until = async fn => { for (let i = 0; i < 60 && !fn(); i++) await wait(40); };
+  const realNow = Date.now;
+  try {
+    Date.now = () => Date.parse(at(today, 12, 5));
+    await loadAll(); await go('#six/tomorrow');
+    send(a); await until(() => dest().includes(a.id));
+    check('a free afternoon time returns to Today unchanged', !source().includes(a.id) && a.scheduled_at === at(today, 16) && a.planned_at === a.scheduled_at && a.scheduled_minutes === 45);
+    send(b); await until(() => $('#sheet').open);
+    const slots = () => $$('#sheet [data-slot]').map(x => x.dataset.slot);
+    check('a morning time in the past prompts for future times today', has('#sheet', 'Move to today', 'already passed') && slots().length && slots().every(v => v > '12:05'));
+    const choose = value => { const input = $('#sheet [name=time]'); input.value = value; input.dispatchEvent(new Event('input')); };
+    choose('09:30');
+    check('a past custom start is unavailable', $('#sheet [data-go]').disabled);
+    choose('16:20');
+    check('a custom start cannot overlap a returned task', $('#sheet [data-go]').disabled);
+    $('#sheet [data-cancel]').click(); await wait(80);
+    check('cancel keeps the timebox and its place tomorrow', b.scheduled_at === at(tomorrow, 9) && source().join() === [b.id, c.id, d.id].join() && dest().join() === a.id);
+    send(c); await until(() => $('#sheet').open);
+    check('a partial overlap offers times on both sides', has('#sheet', 'busy today') && slots().includes('13:45') && slots().includes('15:00'));
+    $('#sheet [data-slot="15:00"]').click(); $('#sheet [data-go]').click(); await until(() => dest().includes(c.id));
+    check('replacement keeps duration and appends to Today', c.scheduled_at === at(today, 15) && c.scheduled_minutes === 45 && dest().join() === [a.id,c.id].join());
+    Date.now = () => Date.parse(at(today, 19, 10));
+    send(d); await until(() => $('#sheet').open);
+    check('an evening return still offers remaining slots', slots().length && slots().every(v => v > '19:10'));
+    choose('19:30'); Date.now = () => Date.parse(at(today, 19, 31));
+    $('#sheet [data-go]').click(); await wait(80);
+    check('a start that passes during selection is rechecked', $('#sheet').open && $('#sheet [data-go]').disabled && source().includes(d.id));
+  } finally { Date.now = realNow; $('#sheet').close(); await wait(60); }
 }
 
 // Fit in uses the scheduler without navigating away or changing the Six order.
