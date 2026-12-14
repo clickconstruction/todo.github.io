@@ -10,7 +10,7 @@ import { gaugeHtml, hasBuckets } from './buckets.js';
 
 export const GROUPS = [
   ['do', 'Do', [['six', '6️⃣', 'Six'], ['forecast', '📅', 'Forecast'], ['now', '▶️', 'What now?'], ['matrix', '🔲', 'Matrix'], ['flagged', '🚩', 'Flagged'], ['nearby', '📍', 'Nearby']]],
-  ['organize', 'Organize', [['projects', '🗂️', 'Projects'], ['shelf', '🧪', 'Shelf'], ['tags', '🏷️', 'Tags'], ['perspectives', '🔭', 'Perspectives'], ['checklists', '☑️', 'Checklists']]],
+  ['organize', 'Organize', [['projects', '🗂️', 'Projects'], ['tree', '🌳', 'Tech Tree'], ['shelf', '🧪', 'Shelf'], ['tags', '🏷️', 'Tags'], ['perspectives', '🔭', 'Perspectives'], ['checklists', '☑️', 'Checklists']]],
   ['lists', 'Lists', [['added', '🕓', 'Last added'], ['waiting', '⏳', 'Waiting For'], ['someday', '💭', 'Someday/Maybe'], ['tickler', '📆', 'Tickler'], ['events', '🗓️', 'Events'], ['reference', '🗄️', 'Reference'], ['reading', '📚', 'Reading & watching'], ['slipbox', '🗃️', 'Slipbox']]],
   ['reflect', 'Reflect', [['full', '🃏', 'Full Review'], ['daily', '☀️', 'Daily review'], ['weekly', '🧭', 'Weekly Review'], ['horizons', '🏔️', 'Horizons']]],
 ];
@@ -39,7 +39,9 @@ export function setNavFlag(name, on) {
   try { localStorage.setItem(KEY, JSON.stringify([...c])); } catch { /* private mode: this session only */ }
 }
 const ordered = (group, items) => {
-  const order = prefs().order[group] || [];
+  const order = [...(prefs().order[group] || [])];
+  // Keep older custom orders intact, with the new shortcut beside Projects.
+  if (group === 'organize' && order.includes('projects') && !order.includes('tree')) order.splice(order.indexOf('projects') + 1, 0, 'tree');
   const rank = (k) => { const i = order.indexOf(k); return i < 0 ? 100 + items.findIndex(([x]) => x === k) : i; };
   return [...items].sort((a, b) => rank(a[0]) - rank(b[0]));
 };
@@ -68,7 +70,7 @@ export function applySidebar() {
     if (!box) return;
     const list = box.querySelector('.nav-items');
     const pinned = list.querySelector('#nav-perspectives');
-    ordered(g, items).forEach(([k]) => { const a = list.querySelector(`[data-nav="${k}"]`); if (a) list.insertBefore(a, pinned); });
+    ordered(g, items).forEach(([k]) => { const a = list.querySelector(`[data-nav="${k}"]`); if (a) list.insertBefore(a.closest('.learn-row') || a, pinned); });
     items.forEach(([k]) => { const a = list.querySelector(`[data-nav="${k}"]`); if (a) a.classList.toggle('nav-hidden', hidden.includes(k) && !FIXED.has(k)); });
     const isShut = shut.has(g);
     box.classList.toggle('collapsed', isShut);
@@ -153,7 +155,7 @@ export function moreSheetHtml({ badges = {}, perspectives = [], focusLine = '' }
   const onBar = new Set(['forecast', 'flagged', 'projects']);
   return `<form method="dialog" class="more-sheet">${focusLine}
     ${GROUPS.map(([g, label, items]) => {
-      const rows = [...(g === 'do' ? [TODAY] : []), ...ordered(g, items)].filter(([k]) => !onBar.has(k)).map(([k, icon, name]) => `<a href="#${k}" data-more-link><span>${icon}</span><i class="ml">${esc(name)}</i>${badges[k] || ''}</a>`);
+      const rows = [...(g === 'do' ? [TODAY] : []), ...ordered(g, items)].filter(([k]) => !onBar.has(k)).map(([k, icon, name]) => `<a href="#${k === 'tree' ? 'horizons/tree' : k}" data-more-link><span>${icon}</span><i class="ml">${esc(name)}</i>${badges[k] || ''}</a>`);
       const extra = g === 'do' ? perspectives.map(([href, icon, lbl]) => `<a href="${href}" data-more-link><span>${icon}</span><i class="ml">${lbl}</i></a>`) : [];
       const tail = g === 'reflect' ? ['<a href="#sweep" data-more-link><span>🧹</span>Mind sweep</a>'] : [];
       const all = [...rows, ...extra, ...tail];

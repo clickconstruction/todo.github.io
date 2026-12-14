@@ -41,6 +41,7 @@ import { viewEvents, eventsThisWeekCount, refreshEventDrives } from './views/eve
 import { viewFullReview, stopListening, reviewNav } from './views/fullreview.js';
 import { viewAdded, addedTodayCount } from './views/added.js';
 import { withFocus, getFocus, focusLabel, focusedProjectIds } from './prefs.js';
+import { mountLearning } from './learning.js';
 import { applySidebar } from './sidebar.js';
 import { somedayCount } from './views/someday.js';
 import { rowFor } from './views/daily.js';
@@ -94,7 +95,7 @@ export function render() {
   if (view !== 'full') stopListening();
   document.body.classList.toggle('is-focused', !!getFocus());
   if (AFTER[view]) AFTER[view](...args);
-  const tab = TAB_FOR[view] || view;
+  const tab = view === 'horizons' && args[0] === 'tree' ? 'tree' : TAB_FOR[view] || view;
   document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('active', a.dataset.view === tab));
   const inboxCount = db.tasks.filter((t) => t.in_inbox && !t.parent_id && isOpen(t) && !isTickled(t)).length;
   const dueCount = ids ? withFocus(forecastBadgeCount) : forecastBadgeCount(); // due today + overdue (in focus)
@@ -132,6 +133,7 @@ export function render() {
   applySidebar();
   renderInspector();
   if ('setAppBadge' in navigator) (inboxCount + dueCount ? navigator.setAppBadge(inboxCount + dueCount) : navigator.clearAppBadge()).catch(() => {});
+  mountLearning(view, args);
   mountPageSearch(); // the search box in the title row, with what was typed before this draw
 }
 

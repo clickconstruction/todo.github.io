@@ -38,6 +38,10 @@
 </div>
 
 <div id="app" class="app" hidden>
+  <div class="learn-bar">
+    <button type="button" id="learn-switch" role="switch" aria-checked="false"><span aria-hidden="true"></span>Learning mode</button>
+    <button type="button" id="learn-all" aria-haspopup="dialog" hidden>All lessons</button>
+  </div>
   <nav class="tabs" aria-label="Views">
     <button type="button" class="nav-capture desktop-only" id="nav-capture" title="Capture to the Inbox (N)"><span aria-hidden="true">＋</span> Capture<kbd>N</kbd></button>
     <div class="nav-tools desktop-only">
@@ -65,6 +69,7 @@
       <button type="button" class="nav-head desktop-only" data-nav-group="organize" aria-expanded="true"><span>Organize</span><span class="nav-sum"></span><span class="nav-chev" aria-hidden="true">▾</span></button>
       <div class="nav-items">
         <a href="#projects" data-view="projects" data-nav="projects"><span class="tab-icon">🗂️</span><span>Projects</span></a>
+        <a href="#horizons/tree" data-view="tree" data-nav="tree" class="desktop-only"><span class="tab-icon">🌳</span><span>Tech Tree</span></a>
         <div class="nav-shelf desktop-only" data-nav="shelf"><a href="#shelf" data-view="shelf"><span class="tab-icon">🧪</span><span>Shelf</span></a><button type="button" class="sf-nav-fold" data-sf-nav="fold" aria-expanded="false" aria-controls="sf-nav-list" aria-label="Show what is gathering dust" hidden><span aria-hidden="true">▸</span></button><div class="sf-nav-list" id="sf-nav-list" hidden></div></div>
         <a href="#tags" data-view="tags" data-nav="tags" class="desktop-only"><span class="tab-icon">🏷️</span><span>Tags</span></a>
         <a href="#perspectives" data-view="perspectives" data-nav="perspectives" class="desktop-only"><span class="tab-icon">🔭</span><span>Perspectives</span></a>
@@ -108,6 +113,7 @@
   <button type="button" id="fab" class="fab" aria-label="New inbox item">+</button>
 </div>
 
+<dialog id="learning" aria-labelledby="learn-title"></dialog>
 <dialog id="sheet" class="sheet"></dialog>
 <dialog id="sheet2" class="sheet sheet-top"></dialog>
 <div id="toast" class="toast" role="status" hidden></div>

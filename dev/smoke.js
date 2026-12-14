@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -2794,6 +2794,54 @@ async function sidebar(check) {
   $('#sheet').close();
   await go('#settings');
   check('Settings links to Customize sidebar', !!$('#view [data-act="customize-sidebar"]'));
+}
+
+// Learning is local, including the sample timebox. The Tree shortcut works with help off.
+async function learning(check) {
+  const toggle = $('#learn-switch');
+  const on = () => toggle.getAttribute('aria-checked') === 'true';
+  const before = on();
+  const saved = localStorage.getItem('todo.learning');
+  try {
+    if (on()) toggle.click();
+    const tree = $('[data-nav="tree"]');
+    check('Tech Tree follows Projects in Organize', tree.previousElementSibling.dataset.nav === 'projects' && tree.hash === '#horizons/tree');
+    tree.click(); await wait(140);
+    check('Tree is active with help off', tree.classList.contains('active') && !$('.learn-info') && $('#learn-all').hidden);
+    toggle.click();
+    check('the preference is local', localStorage.getItem('todo.learning') === 'on');
+    $('#view .learn-info').click();
+    check('the Tree explains dependencies without leaving the page', has('#learning', 'Progress', 'Dependencies') && location.hash === '#horizons/tree');
+    $('#learning .learn-close').click();
+    $('#more-tab').click();
+    const link = $('#sheet [href="#horizons/tree"]');
+    check('More links to the same Tree and lesson', !!link?.nextElementSibling?.matches('.learn-info'));
+    $('#sheet').close();
+    await go('#daily');
+    const tasks = JSON.stringify(T().tasks);
+    $('#learn-all').click();
+    const { pages } = await import('/js/lessons.js');
+    const topics = $$('#learn-list [data-topic]').map(b => b.dataset.topic);
+    check('all lessons appear once', new Set(topics).size === topics.length && topics.length === Object.keys(pages).length);
+    for (const id of topics) {
+      $(`#learn-list [data-topic="${id}"]`).click();
+      check('lesson ' + id, has('#learn-title', pages[id].value) && !has('#learning', 'undefined'));
+      $('#learning .learn-back').click();
+    }
+    $('#learn-list [data-topic="timeboxing"]').click();
+    $('#learning summary').click();
+    $('#learning [data-min="60"]').click();
+    $('#learning [data-reserve]').click();
+    $('#learning [data-end="next"]').click();
+    check('sample day leaves real work alone', has('#learn-box', '11:00 am', 'work can stay open') && JSON.stringify(T().tasks) === tasks);
+    $('#learning').close();
+    toggle.click();
+    check('turning off removes help from the page and sidebar', !$('.learn-info') && !$('.tabs .learn-row'));
+  } finally {
+    $('#learning').close();
+    if (on() !== before) toggle.click();
+    if (saved === null) localStorage.removeItem('todo.learning');
+  }
 }
 
 // What do I gain?: asked at capture, placed by it, shown and used everywhere, checked after completing.

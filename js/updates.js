@@ -36,7 +36,7 @@ const typing = () => {
   if (['checkbox', 'radio', 'button', 'submit'].includes(el.type)) return false;
   return el.tagName === 'SELECT' || el.value !== '';
 };
-const sheetOpen = () => ['#sheet', '#sheet2'].some((s) => { const d = $(s); return d && d.open; });
+const sheetOpen = () => ['#sheet', '#sheet2', '#learning'].some((s) => { const d = $(s); return d && d.open; });
 const panelDirty = () => { const st = $('#inspector .save-state'); return !!st && /Editing|Saving/.test(st.textContent); };
 function inMemoryWork() {
   const h = location.hash;

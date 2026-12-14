@@ -43,6 +43,7 @@ import { shelfAction } from './views/shelf.js';
 import { sheetsAction, sheetsChange, sheetsSubmit } from './views/sheets.js';
 import { settleAction, settleKey } from './views/settle.js';
 import { fullReviewAction, fullReviewChange, fullReviewKey, startFullReview, activeSession, quickReview } from './views/fullreview.js';
+import { mountMoreLessons, closeLearning } from './learning.js';
 import { moreSheetHtml, openCustomize } from './sidebar.js';
 import { initUpdates, resumeAfterUpdate, tryApply, checkNow, showVersion } from './updates.js';
 import { initPullToRefresh } from './pull.js';
@@ -347,6 +348,7 @@ $('#more-tab').onclick = () => {
   const focusLine = `<button type="button" class="btn focus-more" data-act="focus">🎯 ${getFocus() ? `Focused on ${esc(focusLabel())} · change` : 'Focus'}</button>`;
   const sheet = openSheet(moreSheetHtml({ badges, perspectives, focusLine: `${document.body.classList.contains('update-ready') ? '<button type="button" class="btn primary update-more" data-update-now>Update ready · Reload</button>' : ''}${focusLine}` }));
   const up = sheet.querySelector('[data-update-now]'); if (up) up.onclick = () => { sheet.close(); tryApply('manual'); };
+  mountMoreLessons(sheet);
   sheet.querySelectorAll('[data-more-link]').forEach((a) => { a.onclick = () => sheet.close(); });
   sheet.showModal();
 };
@@ -422,6 +424,7 @@ async function showApp(session) {
   resetAlerts();
   $('#auth').hidden = !!app.user;
   $('#app').hidden = !app.user;
+  if (!app.user) closeLearning();
   if (!app.user) {
     // Signed out: your email filled in, and (unless you chose to sign out) a word about why.
     const email = $('#auth-email');
