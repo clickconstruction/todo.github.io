@@ -12,6 +12,34 @@ Open [Horizons → Tech Tree](https://todotooling.com/#horizons/tree) and choose
 
 Dependencies and completions apply across the app. Undoing a new item removes its placement and its new link, keeping the item in the library. The last ten text revisions and in-progress markers are local to this browser and account. Starting a held project changes its actual status. Trace a destination to find available steps, then review and save up to six cards for today. The planner preserves existing picks from other trees.
 
+### Build a tree in conversation
+
+Ask a connected MCP agent to preview an idea, for example “Sketch a coffee cart business. Interview commuters and price the equipment in parallel, then arrange a pilot when both are done.” The `preview_tree` tool takes a `plan` and returns a Mermaid diagram, placements, dependencies and a `preview_id`. It runs the database checks and rolls back, so no draft cards appear in your library. For example, the following input previews a new tree.
+
+```json
+{
+  "plan": {
+    "name": "Coffee cart pilot",
+    "stages": ["Research", "Pilot"],
+    "items": [
+      {"key": "ask", "title": "Interview commuters", "description": "Ask about price and timing", "stage": "Research"},
+      {"key": "cost", "title": "Price the equipment", "stage": "Research"},
+      {"key": "trial", "title": "Arrange a pilot", "stage": "Pilot", "requires": ["ask", "cost"]},
+      {"key": "launch", "kind": "destination", "title": "First market day", "stage": "Pilot", "requires": ["trial"]}
+    ]
+  }
+}
+```
+
+Use `tree_id` instead of `name` to extend a tree. Include only new stage names in `stages`. Specify an existing item's `id` and `kind` to reuse it. Already placed items keep their positions. Kinds are `card` (default), `project`, `goal`, `milestone` and `destination`. A new card can reference a project by its local `key` using `project`. Otherwise it goes to the Inbox. A plan accepts up to 80 items, 24 new stages and 240 dependencies.
+
+After reviewing and approving the diagram and the new links, send `apply_tree` the same `plan`, its `preview_id` and `approved: true`. A changed draft needs a fresh preview. The batch is atomic and retrying a saved preview returns its receipt. New requirements apply across the library. No project is automatically put on hold or started.
+
+Call `undo_tree_changes` with no arguments to see the ten latest active changes. After confirmation, pass `change_id` and `approved: true` to reverse one batch. This removes its new waits, archives its links and placements, drops the items it created and puts away any stages or tree it created. Existing items and links are preserved. Conflicts such as later edits to a new item or new dependencies cancel the whole undo.
+
+Run `node mcp/test.mjs` for the Worker checks. The database scenarios in `supabase/tests/tree_changes.sql` use fictional accounts inside a rolled-back transaction.
+
+
 ## What it does
 
 - **Capture anywhere:** the Inbox, email (send or BCC `inbox@todotooling.com`), an iPhone Shortcut, the share sheet of a phone with the app installed (text, a link or a file lands in the Inbox), or Claude.

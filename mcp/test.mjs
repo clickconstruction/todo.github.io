@@ -311,7 +311,46 @@ assert(init.body.result.protocolVersion === '2025-06-18' && init.body.result.cap
 assert((await worker.fetch(new Request('https://mcp.todotooling.com/mcp', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }), env, ctx)).status === 202, 'notification -> 202');
 const list = await call('tools/list');
 const TOOL_NAMES = list.body.result.tools.map((x) => x.name);
-assert(list.body.result.tools.length === 86 && list.body.result.tools.every(t => t.inputSchema && !t.run), 'tools/list: 86 tools, no internals leaked');
+assert(list.body.result.tools.length === 89 && list.body.result.tools.every(t => t.inputSchema && !t.run), 'tools/list: 89 tools, no internals leaked');
+{
+  const plan = { name: 'A cart', stages: ['Explore', 'Open'], items: [
+    { key: 'ask', title: 'Ask "<neighbors>"', stage: 'Explore' },
+    { key: 'open', kind: 'destination', title: 'First day', stage: 'Open', requires: ['ask'] },
+  ] };
+  const change_id = '0abda000-1234-4baa-9b54-111111111111';
+  const preview_id = change_id + '.' + 'a'.repeat(64);
+  const orig = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/rpc/mcp_tree_')) {
+      calls++;
+      const body = JSON.parse(init.body);
+      if (body.p_owner !== UID) throw new Error('bad owner');
+      if (String(url).endsWith('mcp_tree_undo')) return Response.json({undone:body.p_change===change_id});
+      if (body.p_preview) return Response.json({change_id,tree_id:change_id});
+      return Response.json({preview_id,stages:plan.stages.map(name=>({name})),items:body.p_plan.items,links:[{from:'ask',to:'open'}]});
+    }
+    if (String(url).includes('/tree_changes?')) {
+      if (!String(url).includes('user_id=eq.'+UID)) throw new Error('unscoped changes');
+      return Response.json([{id:change_id,result:{tree:plan.name,tree_id:change_id}}]);
+    }
+    return orig(url,init);
+  };
+  try {
+    const draft = await tool('preview_tree',{plan});
+    assert(!draft.saved && draft.mermaid.includes('n0 --> n1') && !draft.mermaid.includes('<neighbors>'), 'tree preview has a safe visual from prerequisite to dependent');
+    for (const [name,args] of [['preview_tree',{plan,user_id:'not-me'}],['preview_tree',{plan:{...plan,items:[plan.items[0],plan.items[0]]}}],
+      ['preview_tree',{plan:{...plan,items:[plan.items[1]]}}],['apply_tree',{plan,preview_id}],['apply_tree',{plan,preview_id:'other',approved:true}],
+      ['undo_tree_changes',{change_id}],['undo_tree_changes',{approved:true}]]){
+      const r=await call('tools/call',{name,arguments:args});
+      assert(r.body.result.isError && calls===1, name+' refuses invalid or unapproved input before writing');
+    }
+    const made=await tool('apply_tree',{plan,preview_id,approved:true});
+    assert(made.url.endsWith('/'+change_id)&&made.change_id===change_id,'apply returns the tree URL and undo ID');
+    assert((await tool('undo_tree_changes',{})).recent[0].tree===plan.name,'recent changes are scoped and read-only');
+    assert((await tool('undo_tree_changes',{change_id,approved:true})).undone && calls===3,'one RPC per preview, apply and undo');
+  } finally { globalThis.fetch=orig; }
+}
 const cap = await tool('capture', { title: 'Call GVEC about utilities' });
 assert(cap.in_inbox && cap.title === 'Call GVEC about utilities', 'capture lands in inbox');
 assert((await tool('list_inbox', {})).count === 1, 'list_inbox shows it');
