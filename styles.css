@@ -1323,6 +1323,9 @@ button.sweep-route-head b { color: var(--accent); }
 .cl-thumb { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; background: var(--surface-2); }
 
 /* ---------- Schedule it, the day view, checklists ---------- */
+[data-move-box] [data-reason] { margin: 0; font-size: 15px; color: var(--text); }
+[data-move-box] input[type=time] { display: block; width: 100%; min-height: 44px; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 16px; }
+[data-move-box] [data-status]:empty { display: none; }
 .sched-slots { display: grid; gap: 6px; }
 .sched-slot { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; min-height: 44px; }
 .sched-slot.on { border-color: var(--accent); background: var(--accent-soft); }

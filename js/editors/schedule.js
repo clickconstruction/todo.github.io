@@ -3,7 +3,7 @@
 // Google or Apple Calendar (your calendar opens pre-filled; nothing is sent for you).
 import { db, app, sb, run, syncRow, esc, byId, openSheet, $, toast } from '../state.js';
 import { startOfToday, addDays } from '../dates.js';
-import { calendarEvents, liveCalendars } from '../calendars.js';
+import { calendarEvents, liveCalendars, waitForCalendars, calendarErrors } from '../calendars.js';
 import { freeSlots, busyBlocks, eventOf, icsCalendar, googleCalendarUrl } from '../schedule.js';
 import { ownEvents } from '../events.js';
 import { dayKey } from '../gtd.js';
@@ -22,6 +22,107 @@ export function slotsFor(key, t, need) {
   const from = new Date(day); from.setHours(DAY_FROM, 0, 0, 0);
   const to = new Date(day); to.setHours(DAY_TO, 0, 0, 0);
   return freeSlots(busyFor(key, t.id), from.getTime(), to.getTime(), need).slice(0, 6);
+}
+
+// Keep the local clock time across date and daylight-saving changes. A skipped hour needs a choice.
+const clockValue = date => [date.getHours(), date.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
+export async function tomorrowStart(id, original, minutes, key, conflicts, hash) {
+  const old = new Date(original);
+  const wanted = new Date(`${key}T${clockValue(old)}:00`);
+  wanted.setSeconds(old.getSeconds(), old.getMilliseconds());
+  const exists = dayKey(wanted) === key && clockValue(wanted) === clockValue(old);
+  const length = minutes * 60000;
+  const finishDay = dayKey(new Date(new Date(`${key}T23:59:59`).getTime() + length));
+  const busy = () => [...busyFor(key, id, finishDay), ...conflicts];
+  const clear = (start, blocks) => !blocks.some(b => Date.parse(b.start) < start.getTime() + length && Date.parse(b.end) > start.getTime());
+  let timer;
+  const ready = async () => {
+    try {
+      return await Promise.race([waitForCalendars().then(() => !calendarErrors().length),
+        new Promise(resolve => { timer = setTimeout(() => resolve(false), 6000); })]);
+    } finally { clearTimeout(timer); }
+  };
+  const verified = await ready();
+  if (location.hash !== hash || document.querySelector('dialog[open]')) return null;
+  if (exists && verified && !conflicts.length && clear(wanted, busy())) return wanted;
+
+  const range = start => `${fmtT(start)} – ${fmtT(start.getTime() + length)}`;
+  const sheet = openSheet(`<form class="gtd-sheet sched-form" aria-label="Choose a time tomorrow" data-move-box>
+    <h2>Move to tomorrow</h2><p class="gtd-item">${esc(byId(db.tasks, id)?.title || '')}</p>
+    <p class="hint" data-reason></p>
+    <div class="field"><span class="field-label">${fmtMin(minutes)} tomorrow</span><div class="sched-slots" data-slots></div></div>
+    <label>Or choose a start time<input type="time" name="time" required step="60"></label>
+    <span class="hint" role="status" data-status></span>
+    <div class="actions"><button type="button" class="btn" data-cancel>Cancel</button>
+      <button type="submit" class="btn primary" data-go disabled>Move to tomorrow</button></div>
+  </form>`);
+  const form = $('form', sheet), input = form.elements.time;
+  const submit = $('[data-go]', form), status = $('[data-status]', form);
+  const reason = !exists ? `${fmtT(old)} doesn’t exist tomorrow because the clocks change.`
+    : conflicts.length ? 'That time was just taken. Choose another start.'
+    : !clear(wanted, busy()) ? `${range(wanted)} is busy tomorrow. Choose another start.` : '';
+  $('[data-reason]', form).textContent = [reason, verified ? '' : 'Some calendars couldn’t be checked. Confirm a time or cancel to keep today’s plan.'].filter(Boolean).join(' ');
+  // Offer actual timeboxes nearest the original start, not the whole free interval.
+  function options() {
+    const from = new Date(`${key}T00:00:00`), to = new Date(from);
+    from.setHours(DAY_FROM); to.setHours(DAY_TO);
+    const blocks = busy();
+    const starts = new Map();
+    for (const gap of freeSlots(blocks, +from, +to, minutes)) {
+      for (let at = Date.parse(gap.start); at + length <= Date.parse(gap.end); at += 15 * 60000) {
+        const date = new Date(at);
+        starts.set(clockValue(date), date);
+      }
+    }
+    if (exists && clear(wanted, blocks) && !conflicts.length) starts.set(clockValue(wanted), wanted);
+    const list = [...starts.values()].sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted)).slice(0, 4).sort((a, b) => a - b);
+    $('[data-slots]', form).innerHTML = list.map(d => `<button class="sched-slot" type="button" data-slot="${clockValue(d)}" aria-pressed="false">${range(d)}</button>`).join('')
+      || '<span class="hint">No room between 7 am and 7 pm. Try another time or cancel to keep today’s plan.</span>';
+  }
+  function selected() {
+    const start = new Date(`${key}T${input.value}:00`);
+    const valid = input.value && clockValue(start) === input.value && dayKey(start) === key && clear(start, busy());
+    submit.disabled = !valid;
+    status.textContent = !input.value ? '' : valid ? `Tomorrow · ${range(start)}` : 'That time isn’t available. Choose another start.';
+    for (const button of form.querySelectorAll('[data-slot]')) {
+      const chosen = !!valid && button.dataset.slot === input.value;
+      button.classList.toggle('on', chosen);
+      button.setAttribute('aria-pressed', String(chosen));
+    }
+    return valid ? start : null;
+  }
+  options();
+  form.onclick = e => {
+    const button = e.target.closest('[data-slot]');
+    if (button) { input.value = button.dataset.slot; selected(); }
+  };
+  input.oninput = selected;
+  return new Promise(resolve => {
+    let answer = null;
+    const cancel = () => sheet.close();
+    window.addEventListener('hashchange', cancel);
+    $('[data-cancel]', form).onclick = cancel;
+    sheet.addEventListener('close', () => {
+      window.removeEventListener('hashchange', cancel);
+      resolve(answer);
+    }, { once: true });
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (submit.disabled) return;
+      submit.disabled = true;
+      const checked = await ready();
+      if (!sheet.open || !form.isConnected) return;
+      const start = selected();
+      if (!start) { options(); selected(); return; }
+      if (verified && !checked) {
+        status.textContent = 'Couldn’t recheck your calendars. Cancel and try again.';
+        return;
+      }
+      answer = start;
+      sheet.close();
+    };
+    sheet.showModal();
+  });
 }
 
 export function openSchedule(t, { onDone = () => {}, timeboxDay = null } = {}) {

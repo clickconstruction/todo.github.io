@@ -23,7 +23,19 @@ export async function fetchCalendarText(body) {
   return res.text();
 }
 
-async function loadFeed(c) {
+// A move needs the same fresh feeds Forecast uses, including requests already in flight.
+const pending = new Map();
+function loadFeed(c) {
+  if (!pending.has(c.id)) pending.set(c.id, readFeed(c).finally(() => pending.delete(c.id)));
+  return pending.get(c.id);
+}
+export async function waitForCalendars() {
+  await Promise.all(liveCalendars().filter(c => c.enabled).map(c => {
+    const f = feeds.get(c.id);
+    if (!f || f.loading || Date.now() - f.at > FRESH_MS) return loadFeed(c);
+  }));
+}
+async function readFeed(c) {
   const f = feeds.get(c.id) || {};
   if (f.loading) return;
   feeds.set(c.id, { ...f, loading: true });

@@ -60,7 +60,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, sixTomorrow, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -1220,6 +1220,64 @@ async function captureDetails(check) {
   const made3 = t.tasks.find((x) => x.title === 'Order fittings');
   const tmr = new Date(); tmr.setDate(tmr.getDate() + 1);
   check('saved: project, tag and due tomorrow', !!made3 && made3.project_id === 'p3' && t.task_tags.some((l) => l.task_id === made3.id && l.tag_id === 'g1') && dk(new Date(made3.due_at)) === dk(tmr), made3 ? `${made3.project_id} ${made3.due_at}` : 'not made');
+}
+
+// A free time moves immediately. A busy one waits for a choice without changing either list.
+async function sixTomorrow(check) {
+  const { db } = await import('/js/state.js');
+  const { dayKey } = await import('/js/gtd.js');
+  const { startOfToday, addDays } = await import('/js/dates.js');
+  const { loadAll } = await import('/js/data.js');
+  const t = T(), today = startOfToday(), tomorrow = addDays(today, 1);
+  const at = (d, h, m = 0) => { const date = new Date(d); date.setHours(h, m, 0, 0); return date.toISOString(); };
+  const cards = t.tasks.filter(x => !x.completed_at && !x.dropped_at && !x.parent_id && !x.in_inbox).slice(0, 4);
+  const ids = cards.map(c => c.id);
+  const [a, b, c, d] = cards;
+  const orig = at(today, 10);
+  for (const [i, card] of cards.entries()) {
+    card.scheduled_at = card.planned_at = at(today, [8, 10, 12, 14][i]); card.scheduled_minutes = 45;
+  }
+  const row = (day, focus) => ({ id: dayKey(day), user_id: 'u1', day: dayKey(day), focus, carried: [], carried_at: new Date().toISOString() });
+  t.daily_reviews = [row(today, ids)];
+  const source = () => t.daily_reviews.find(r => r.day === dayKey(today)).focus;
+  const dest = () => t.daily_reviews.find(r => r.day === dayKey(tomorrow))?.focus || [];
+  const event = (h, m) => ({ id: 'evt' + h, user_id: 'u1', title: 'Visit', starts_at: at(tomorrow, h, m), ends_at: at(tomorrow, h + 1, 0), all_day: false });
+  t.events.push(event(10, 15));
+  await loadAll(); await go('#six/today');
+  const send = id => $(`[data-six="tomorrow"][data-id="${id}"]`).click();
+  const chosen = () => $('#sheet [data-move-box]');
+  const select = v => { const input = chosen().elements.time; input.value = v; input.dispatchEvent(new Event('input')); };
+  const until = async fn => { for (let i = 0; i < 60 && !fn(); i++) await wait(40); };
+  key('t'); await until(() => dest().includes(a.id));
+  check('T moves a free timebox with the same local start and length', a.scheduled_at === at(tomorrow, 8) && a.scheduled_minutes === 45 && a.scheduled_at === a.planned_at && !source().includes(a.id));
+  send(b.id); await until(() => $('#sheet').open);
+  check('partial overlap asks first and offers nearby alternatives', !!chosen() && !!$('[data-slot="09:30"]') && !!$('[data-slot="11:00"]') && !$('[data-slot="10:00"]') && source().includes(b.id) && b.scheduled_at === orig);
+  select('08:30');
+  check('manual start checks other tasks too', $('[data-go]', chosen()).disabled);
+  $('[data-cancel]', chosen()).click(); await wait(80);
+  check('cancel does not change either list or the block', source().join() === ids.slice(1).join() && dest().join() === a.id && b.scheduled_at === orig);
+  send(b.id); await until(() => $('#sheet').open);
+  $('[data-slot="09:30"]').click();
+  db.events.push(event(9, 45));
+  chosen().requestSubmit(); await wait(100);
+  check('recheck catches a new conflict before saving', $('#sheet').open && !$('#sheet [data-slot="09:30"]') && b.scheduled_at === orig);
+  $('[data-slot="11:00"]').click(); chosen().requestSubmit(); await until(() => dest().includes(b.id));
+  check('choosing a replacement preserves duration and list order', dest().join() === ids.slice(0, 2).join() && source().join() === ids.slice(2).join() && b.scheduled_at === at(tomorrow, 11) && b.planned_at === b.scheduled_at && b.scheduled_minutes === 45);
+  t.events.push(event(12, 0));
+  send(c.id); await until(() => $('#sheet').open);
+  check('a new server-side conflict returns to the picker without moving the card', $('#sheet').open && !!chosen() && source().includes(c.id) && c.scheduled_at === at(today, 12));
+  $('#sheet').close(); await wait(80);
+  const cal = { id: 'move-cal', user_id: 'u1', name: 'Work', enabled: true };
+  db.calendars.push(cal);
+  const ics = date => date.replace(/[-:]/g, '').replace('.000', '');
+  window.__calendarFetch = async () => {
+    await wait(90);
+    return `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:timebox\r\nSUMMARY:Review\r\nDTSTART:${ics(at(tomorrow, 14))}\r\nDTEND:${ics(at(tomorrow, 15))}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+  };
+  try {
+    send(d.id); await until(() => $('#sheet').open);
+    check('waits for a subscribed calendar before moving', $('#sheet').open && !!chosen() && d.scheduled_at === at(today, 14) && source().includes(d.id));
+  } finally { $('#sheet').close(); delete window.__calendarFetch; await wait(60); }
 }
 
 // Fit in uses the scheduler without navigating away or changing the Six order.

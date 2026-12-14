@@ -1211,6 +1211,32 @@
           t.dropped_at = t.dropped_at || now();
           return { data: n.id, error: null };
         }
+        if (name === 'six_move_timebox') {
+          const src = tables.daily_reviews.find(r => r.user_id === uid && r.day === args.p_day);
+          const card = tables.tasks.find(t => t.user_id === uid && t.id === args.p_task);
+          const fail = message => ({ data: null, error: { message } });
+          if (!card || !src?.focus.includes(card.id) || card.completed_at || card.dropped_at || card.scheduled_at !== args.p_original ||
+              (card.scheduled_minutes || 30) !== args.p_minutes) return fail('The card changed. Check its time and try again.');
+          const start = Date.parse(args.p_start), end = start + args.p_minutes * 60000;
+          const day = new Date(Date.parse(args.p_day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+          const busy = [
+            ...tables.tasks.filter(t => t.user_id === uid && t.id !== card.id && t.scheduled_at && !t.completed_at && !t.dropped_at)
+              .map(t => ({ start: t.scheduled_at, end: new Date(Date.parse(t.scheduled_at) + (t.scheduled_minutes || 30) * 60000).toISOString() })),
+            ...tables.events.filter(e => e.user_id === uid && !e.all_day && !e.archived_at).map(e => ({ start: e.starts_at, end: e.ends_at }))
+          ].find(b => Date.parse(b.start) < end && Date.parse(b.end) > start);
+          if (busy) return { data: { busy }, error: null };
+          let dst = tables.daily_reviews.find(r => r.user_id === uid && r.day === day);
+          if (!dst) { dst = { ...DEFAULTS.daily_reviews(), id: id(), user_id: uid, day, created_at: now() }; tables.daily_reviews.push(dst); }
+          if (!dst.focus.includes(card.id)) {
+            if (dst.focus.length >= 6) return fail('Tomorrow already has six.');
+            dst.focus.push(card.id);
+          }
+          src.focus = src.focus.filter(x => x !== card.id);
+          src.carried = (src.carried || []).filter(x => x !== card.id);
+          card.scheduled_at = card.planned_at = args.p_start;
+          card.updated_at = src.updated_at = dst.updated_at = now();
+          return { data: JSON.parse(JSON.stringify({ source: src, destination: dst, task: card })), error: null };
+        }
         // Mirrors six_carry() / six_uncarry() (migration 20261112000001): yesterday's open leftovers to the top of a day, once.
         if (name === 'six_carry' || name === 'six_uncarry') {
           const day = args.p_day;
