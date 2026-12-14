@@ -1358,6 +1358,7 @@ button.sweep-route-head b { color: var(--accent); }
 .dv-row[data-task] { cursor: pointer; }
 .dv-t { flex: 0 0 64px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .dv-bar { width: 4px; align-self: stretch; min-height: 18px; border-radius: 2px; background: var(--cal, #1D9E75); }
+.timebox-plan .dv-t { flex-basis: 8.5em; }
 .dv-bar.block { background: var(--accent); }
 .dv-x { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
 .dv-x.done { color: var(--muted); text-decoration: line-through; }
@@ -1442,7 +1443,7 @@ a.btn { display: inline-block; text-decoration: none; } /* inline, an anchor's p
   /* Today: the day's buckets, in no group (folding Do leaves them be). The arrow folds the gauge to one line. */
   .nav-today { display: block; }
   .nav-today.nav-hidden { display: none; }
-  .nav-today.has .nav-today-head { display: flex; align-items: center; margin-top: 10px; padding: 0 2px 0 10px;
+  .nav-today .nav-today-head { display: flex; min-height: 24px; align-items: center; margin-top: 10px; padding: 0 2px 0 10px;
     color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
   .nav-today-fold { display: grid; place-items: center; width: 28px; height: 24px; margin-left: auto; padding: 0; background: none; border: none; border-radius: 6px;
     color: inherit; font: inherit; cursor: pointer; }

@@ -46,6 +46,11 @@ function syncNavigation() {
 const aliases = { perspective: 'perspectives', tag: 'tags', checklist: 'checklists', area: 'horizons', goal: 'horizons', places: 'nearby' };
 export function mountLearning(view, args) {
   document.querySelectorAll('#view .learn-info, .learn-bar .learn-info').forEach(button => button.remove());
+  const guide = $('#view [data-timebox-guide]');
+  if (guide) {
+    guide.onclick = () => explain('timeboxing');
+    guide.onkeydown = e => e.stopPropagation();
+  }
   if (!enabled || view === 'sheets') return;
   const id = view === 'horizons' && args[0] === 'tree' ? 'tree'
     : view === 'weekly' && args[0] === 'sweep' ? 'sweep' : aliases[view] || view;
@@ -112,7 +117,7 @@ function destination(p) {
     six: ['six/tomorrow', 'Plan tomorrow’s Six'], tree: ['horizons/tree', 'Open Tech Tree'],
     project: project ? ['project/' + project, 'Open project'] : ['projects', 'Choose a project'],
     plan: project ? ['plan/' + project, 'Plan this project'] : ['projects', 'Choose a project'],
-    person: ['waiting', 'Open Waiting For'], timeboxing: ['daily', 'Open Daily review'],
+    person: ['waiting', 'Open Waiting For'], timeboxing: ['timeboxing', 'Open Timeboxing'],
     full: $('[data-nav="full"]').classList.contains('nav-absent')
       ? ['projects', 'Choose a project'] : [$('[data-nav="full"]').hash.slice(1), 'Resume Full Review']
   };

@@ -54,7 +54,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -285,7 +285,7 @@ async function dayBuckets(check) {
   const shown = (el) => !!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0;
   const doHead = () => $('[data-nav-group="do"]');
   localStorage.removeItem('todo.nav.collapsed'); (await import('/js/sidebar.js')).applySidebar();
-  check('no buckets yet: the sidebar shows a plain link under Inbox, in no group and with no heading or frame', !!gauge() && !gauge().classList.contains('nav-gauge') && has('a[data-nav="buckets"]', 'day buckets') && gauge().parentElement === todayBox() && !gauge().closest('.nav-group') && todayBox().previousElementSibling.dataset.nav === 'inbox' && todayBox().nextElementSibling.dataset.group === 'do' && shown(gauge()) && !shown($('.nav-today-head')) && !shown(foldBtn()), `${todayBox() && todayBox().className}`);
+  check('no buckets yet: Today has a plain bucket link and Timeboxing, without a fold arrow', !!gauge() && !gauge().classList.contains('nav-gauge') && has('a[data-nav="buckets"]', 'day buckets') && gauge().parentElement === todayBox() && !gauge().closest('.nav-group') && todayBox().previousElementSibling.dataset.nav === 'inbox' && todayBox().nextElementSibling.dataset.group === 'do' && shown(gauge()) && shown($('.nav-today-head')) && shown($('[data-nav="timeboxing"]')) && !shown(foldBtn()), `${todayBox() && todayBox().className}`);
   await go('#buckets');
   check('no buckets yet: the page offers to set up four', !!$('[data-bk="setup"]') && has('#view', 'each pouring into the next'));
   $('[data-bk="setup"]').click(); await until(() => !!bk(t.day_buckets[0] && t.day_buckets[0].id));
@@ -478,7 +478,7 @@ async function dayBuckets(check) {
   await go('#buckets');
   // Customize hides it
   app.settings = { ...app.settings, sidebar: { hidden: ['buckets'] } }; (await import('/js/router.js')).render(); await wait(50);
-  check('Customize → Hide takes the gauge out of the sidebar, heading and arrow too', gauge().classList.contains('nav-hidden') && getComputedStyle(gauge()).display === 'none' && getComputedStyle(todayBox()).display === 'none' && !shown($('.nav-today-head')) && !shown(foldBtn()));
+  check('Customize → Hide removes the gauge and arrow, keeping Timeboxing under Today', gauge().classList.contains('nav-hidden') && getComputedStyle(gauge()).display === 'none' && shown(todayBox()) && shown($('.nav-today-head')) && shown($('[data-nav="timeboxing"]')) && !shown(foldBtn()));
   doHead().click(); await wait(50); await go('#inbox');
   check('hidden stays hidden with Do folded: nothing of the buckets is drawn anywhere in the sidebar', doBox().classList.contains('collapsed') && !shown(gauge()) && !shown(foldBtn()) && !/\d of \d|through|▸/i.test(text('[data-nav-group="do"]')), text('[data-nav-group="do"]'));
   doHead().click(); await wait(50);
@@ -2841,6 +2841,64 @@ async function learning(check) {
     $('#learning').close();
     if (on() !== before) toggle.click();
     if (saved === null) localStorage.removeItem('todo.learning');
+  }
+}
+
+async function timeboxing(check) {
+  const { db, app } = await import('/js/state.js');
+  const { dayKey } = await import('/js/gtd.js');
+  const { addDays, startOfToday } = await import('/js/dates.js');
+  const { applySidebar } = await import('/js/sidebar.js');
+  const toggle = $('#learn-switch');
+  const on = toggle.getAttribute('aria-checked') === 'true';
+  const settings = app.settings;
+  const timebox = () => $('[data-nav="timeboxing"]');
+  try {
+    if (on) toggle.click();
+    const hidden = (...ids) => { app.settings = { ...settings, sidebar: { hidden: ids } }; applySidebar(); };
+    hidden('timeboxing');
+    check('Timeboxing can hide independently', !timebox().offsetWidth && !!$('[data-nav="buckets"]').offsetWidth);
+    hidden('buckets', 'timeboxing');
+    check('no empty Today section', !$('.nav-today').offsetWidth);
+    hidden('buckets');
+    $('[data-nav-group="do"]').click();
+    check('Timeboxing stays visible without buckets and with Do folded', !!timebox().offsetWidth && !$('.nav-today-fold').offsetWidth);
+    $('[data-nav-group="do"]').click();
+    timebox().click(); await wait(140);
+    check('opens the planner with Learning off', location.hash === '#timeboxing' && timebox().classList.contains('active') && $('#more-tab').classList.contains('active'));
+    $('[data-timebox-guide]').click();
+    check('guide is available on demand', $('#learning').open && has('#learning', 'boundaries'));
+    $('#learning').close();
+    const day = addDays(startOfToday(), 1);
+    const key = dayKey(day);
+    const at = h => { const d = new Date(day); d.setHours(h); return d.toISOString(); };
+    db.events.push({ id: 'tb-event', title: 'Call', starts_at: at(9), ends_at: at(10), all_day: false });
+    db.dailyReviews = [{ day: key, focus: ['t11'] }];
+    await go('#timeboxing/tomorrow');
+    const task = () => T().tasks.find(t => t.id === 't11');
+    $('[data-daily="timebox"][data-id="t11"]').click();
+    check('the suggested starts account for in-app events', !!$('#sheet [data-slot="10:00"]') && $('#sheet [name=day]').value === key);
+    const form = $('#sheet .sched-form');
+    form.elements.time.value = '09:30'; form.requestSubmit(); await wait(60);
+    check('a manual overlap is caught on save', $('#sheet').open && has('#sheet', 'overlaps') && !task().scheduled_at);
+    form.elements.time.value = '10:00'; form.requestSubmit(); await wait(300);
+    check('a box can start when an event ends', task().scheduled_at === at(10) && !!$('.timebox-plan [data-daily="timebox"]'));
+    await go('#forecast/' + key);
+    check('Forecast shares the reservation', has('#view', 'Buy fuel filter', 'scheduled'));
+    await go('#timeboxing/tomorrow');
+    $('.timebox-plan [data-daily="timebox"]').click();
+    $('#sheet [data-unschedule]').click(); await wait(300);
+    check('removal keeps the task, plan and Six order', !task().scheduled_at && !task().completed_at && !!task().planned_at && db.dailyReviews[0].focus.join() === 't11');
+    toggle.click();
+    $('#more-tab').click();
+    const link = $('#sheet [href="#timeboxing"]');
+    check('More includes a separate guide button', link?.nextElementSibling?.matches('.learn-info'));
+    link.nextElementSibling.click();
+    check('More can open the lesson in place', $('#learning').open && $('#sheet').open && location.hash === '#timeboxing/tomorrow');
+  } finally {
+    $('#learning').close(); $('#sheet').close();
+    if (on !== (toggle.getAttribute('aria-checked') === 'true')) toggle.click();
+    app.settings = settings; applySidebar();
   }
 }
 

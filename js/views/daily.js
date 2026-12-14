@@ -43,12 +43,12 @@ const fmtLen = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60}`
 const hasCal = () => liveCalendars().some((c) => c.enabled);
 
 // The day: timed events and time blocks in order, plus free time left (7am–7pm).
-function dayHtml(key, { freeLine = true } = {}) {
+function dayHtml(key, { freeLine = true, timebox = false } = {}) {
   const events = [...(hasCal() ? calendarEvents(key, key) : []), ...ownEvents(key, key)]; // subscribed calendars and your own events
   const blocks = db.tasks.filter((t) => t.scheduled_at && dayKey(new Date(t.scheduled_at)) === key && !t.dropped_at);
   const rows = [
     ...events.map((e) => ({ at: e.allDay ? '' : e.start, html: `<div class="dv-row"${e.own ? ` data-event="${e.id}"` : ''}><span class="dv-t">${esc(fmtEventTime(e))}</span><span class="dv-bar" style="--cal:${esc(e.color)}"></span><span class="dv-x">${esc(e.title)}${e.own && (distanceText(e.raw) || leaveByText(e.raw)) ? ` <span class="hint">${esc([distanceText(e.raw), leaveByText(e.raw)].filter(Boolean).join(' · '))}</span>` : ''}</span></div>` })),
-    ...blocks.map((t) => ({ at: t.scheduled_at, html: `<div class="dv-row" data-task="${t.id}"><span class="dv-t">${esc(fmtHM(t.scheduled_at))}</span><span class="dv-bar block"></span><span class="dv-x ${t.completed_at ? 'done' : ''}">${esc(t.title)} <span class="hint">scheduled</span></span></div>` })),
+    ...blocks.map((t) => ({ at: t.scheduled_at, html: `<div class="dv-row" data-task="${t.id}"><span class="dv-t">${esc(fmtHM(t.scheduled_at))}${timebox ? '–' + esc(fmtHM(Date.parse(t.scheduled_at) + (t.scheduled_minutes || 30) * 60000)) : ''}</span><span class="dv-bar block"></span><span class="dv-x ${t.completed_at ? 'done' : ''}">${esc(t.title)} <span class="hint">${timebox ? fmtLen(t.scheduled_minutes || 30) : 'scheduled'}</span></span>${timebox && isOpen(t) ? boxButton(t, key) : ''}</div>` })),
   ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const free = slotsFor(key, { id: null }, 15).reduce((n, s) => n + s.minutes, 0);
   const meetings = events.filter((e) => !e.allDay).length;
@@ -72,6 +72,31 @@ function suggestions(focus) {
 }
 
 const reasonChips = (reasons) => reasons.filter((r) => r.kind !== 'time').slice(0, 2).map((r) => `<span class="chip">${esc(r.text)}</span>`).join('');
+
+// A direct way to give a Six card a start and a stopping point, even before starting Daily review.
+const boxButton = (t, key) => `<button type="button" class="btn small ${t.scheduled_at ? '' : 'primary'}" data-daily="timebox" data-day="${key}" data-id="${t.id}">${t.scheduled_at ? 'Edit' : 'Fit in'}</button>`;
+
+export function viewTimeboxing(mode) {
+  const tomorrow = mode === 'tomorrow';
+  const key = dayKey(addDays(startOfToday(), tomorrow ? 1 : 0));
+  const day = dayHtml(key, { timebox: true });
+  const focus = rowFor(key)?.focus || [];
+  const cards = focus.map(id => byId(db.tasks, id)).filter(t => t && isOpen(t));
+  const picks = cards.length ? cards : suggestions(focus).map(({ t }) => t).filter(t => !t.scheduled_at);
+  const free = picks.filter(t => !t.scheduled_at || dayKey(new Date(t.scheduled_at)) !== key);
+  const when = tomorrow ? 'Tomorrow' : 'Today';
+  const tab = (label, hash) => `<a class="btn small${label === when ? ' primary' : ''}" href="#${hash}" ${label === when ? 'aria-current="page"' : ''}>${label}</a>`;
+  return `<div class="view-head"><h1>Timeboxing</h1><button type="button" class="btn small" aria-haspopup="dialog" data-timebox-guide>How it works</button></div>
+    <p class="hint">Choose what you want to finish and how long you’ll give it. When time’s up, decide whether to stop or come back to it.</p>
+    <div class="chip-row">${tab('Today', 'timeboxing')}${tab('Tomorrow', 'timeboxing/tomorrow')}</div>
+    <h2 class="section-title dv-sec">${cards.length ? when + '’s Six' : 'Suggested by What now?'} <a class="hint" href="#six/${when.toLowerCase()}">Choose in Six →</a></h2>
+    ${free.map(t => `<div class="dv-pick" data-task="${t.id}"><span class="dv-x">${esc(t.title)}
+      ${t.scheduled_at ? `<span class="dv-why hint">Scheduled ${esc(fmtDate(t.scheduled_at))} · ${esc(fmtHM(t.scheduled_at))}</span>` : t.estimate_minutes ? `<span class="dv-why hint">${fmtLen(t.estimate_minutes)}</span>` : ''}</span>${boxButton(t, key)}</div>`).join('') ||
+      `<p class="hint">${cards.length ? 'Your open Six cards have time on the schedule below.' : 'Choose a card in Six to give it a time here.'}</p>`}
+    <h2 class="section-title dv-sec">${when}’s plan <a class="hint" href="#forecast/${key}">Forecast →</a></h2>
+    ${day.line ? `<p class="hint">${esc(day.line)}</p>` : ''}
+    <div class="dv-day timebox-plan">${day.html}</div>`;
+}
 
 export function viewDaily(mode) {
   const hour = new Date().getHours();
@@ -131,6 +156,15 @@ function shutdownHtml() {
 export async function dailyAction(el) {
   const a = el.dataset.daily;
   const t = el.dataset.id && byId(db.tasks, el.dataset.id);
+  if (a === 'timebox' && t && isOpen(t)) {
+    const from = location.hash;
+    openSchedule(t, { timeboxDay: el.dataset.day, onDone: row => {
+      if (!row || location.hash !== from) return;
+      const key = dayKey(new Date(row.scheduled_at));
+      location.hash = key === todayKey() ? '#timeboxing' : key === dayKey(addDays(startOfToday(), 1)) ? '#timeboxing/tomorrow' : '#forecast/' + key;
+    } });
+    return;
+  }
   const patchT = async (fields) => { const [row] = await run(sb.from('tasks').update(fields).eq('id', t.id).select()); syncRow('tasks', t, row); };
   const r = rowFor();
   const focus = r ? [...r.focus] : [];

@@ -15,7 +15,7 @@ export const GROUPS = [
   ['reflect', 'Reflect', [['full', '🃏', 'Full Review'], ['daily', '☀️', 'Daily review'], ['weekly', '🧭', 'Weekly Review'], ['horizons', '🏔️', 'Horizons']]],
 ];
 // Not in a group, so not ordered with one (a saved order for Do that still names it is simply passed over).
-const TODAY = ['buckets', '🪣', 'Day buckets'];
+const TODAY = [['buckets', '🪣', 'Day buckets'], ['timeboxing', '⏱️', 'Timeboxing']];
 // The phone tab bar and the places everything starts from can't be hidden.
 const FIXED = new Set(['forecast', 'projects']);
 const KEY = 'todo.nav.collapsed';
@@ -54,13 +54,12 @@ export function applySidebar() {
   const shut = collapsed();
   const today = nav.querySelector('.nav-today');
   if (today) {
-    const off = hidden.includes(TODAY[0]);
     const folded = shut.has('today');
-    today.classList.toggle('nav-hidden', off);
-    today.querySelector('[data-nav="buckets"]').classList.toggle('nav-hidden', off);
-    today.classList.toggle('has', hasBuckets()); // no buckets yet: the plain link, with no heading over it
+    today.classList.toggle('nav-hidden', TODAY.every(([id]) => hidden.includes(id)));
+    for (const [id] of TODAY) today.querySelector(`[data-nav="${id}"]`).classList.toggle('nav-hidden', hidden.includes(id));
     today.classList.toggle('folded', folded);
     const fold = today.querySelector('[data-nav-group="today"]');
+    fold.hidden = hidden.includes('buckets') || !hasBuckets();
     fold.setAttribute('aria-expanded', String(!folded));
     fold.setAttribute('aria-label', folded ? 'Show every bucket' : 'Fold today’s buckets to one line');
     fold.title = folded ? 'Show every bucket' : 'Fold to one line';
@@ -101,9 +100,10 @@ function customizeHtml() {
   const persp = (db.perspectives || []).filter((p) => !p.archived_at);
   return `<form method="dialog" class="nav-custom"><h2>Customize sidebar</h2>
     <p class="hint">Hide what you don’t use; ▲▼ orders a group. Hidden views stay in Search and the phone’s More sheet.</p>
-    <h3 class="po-group">Today <span class="hint">(above the groups)</span></h3><ul class="nav-custom-list"><li class="${hidden.includes(TODAY[0]) ? 'off' : ''}">
-      <span>${TODAY[1]} ${esc(TODAY[2])}</span>
-      <span class="st-btns"><button type="button" class="btn small" data-nav-toggle="${TODAY[0]}">${hidden.includes(TODAY[0]) ? 'Show' : 'Hide'}</button></span></li></ul>
+    <h3 class="po-group">Today <span class="hint">(above the groups)</span></h3><ul class="nav-custom-list">
+      ${TODAY.map(([id, icon, name]) => `<li class="${hidden.includes(id) ? 'off' : ''}">
+      <span>${icon} ${esc(name)}</span>
+      <span class="st-btns"><button type="button" class="btn small" data-nav-toggle="${id}">${hidden.includes(id) ? 'Show' : 'Hide'}</button></span></li>`).join('')}</ul>
     ${GROUPS.map(([g, label, items]) => `<h3 class="po-group">${esc(label)}</h3><ul class="nav-custom-list">${ordered(g, items).map(([k, icon, name], i, arr) => `<li class="${hidden.includes(k) ? 'off' : ''}">
       <span>${icon} ${esc(name)}</span>
       <span class="st-btns"><button type="button" class="icon-btn" data-nav-move="${k}" data-group="${g}" data-dir="-1" aria-label="Move ${esc(name)} up" ${i === 0 ? 'disabled' : ''}>▲</button><button type="button" class="icon-btn" data-nav-move="${k}" data-group="${g}" data-dir="1" aria-label="Move ${esc(name)} down" ${i === arr.length - 1 ? 'disabled' : ''}>▼</button>
@@ -155,7 +155,7 @@ export function moreSheetHtml({ badges = {}, perspectives = [], focusLine = '' }
   const onBar = new Set(['forecast', 'flagged', 'projects']);
   return `<form method="dialog" class="more-sheet">${focusLine}
     ${GROUPS.map(([g, label, items]) => {
-      const rows = [...(g === 'do' ? [TODAY] : []), ...ordered(g, items)].filter(([k]) => !onBar.has(k)).map(([k, icon, name]) => `<a href="#${k === 'tree' ? 'horizons/tree' : k}" data-more-link><span>${icon}</span><i class="ml">${esc(name)}</i>${badges[k] || ''}</a>`);
+      const rows = [...(g === 'do' ? TODAY : []), ...ordered(g, items)].filter(([k]) => !onBar.has(k)).map(([k, icon, name]) => `<a href="#${k === 'tree' ? 'horizons/tree' : k}" data-more-link><span>${icon}</span><i class="ml">${esc(name)}</i>${badges[k] || ''}</a>`);
       const extra = g === 'do' ? perspectives.map(([href, icon, lbl]) => `<a href="${href}" data-more-link><span>${icon}</span><i class="ml">${lbl}</i></a>`) : [];
       const tail = g === 'reflect' ? ['<a href="#sweep" data-more-link><span>🧹</span>Mind sweep</a>'] : [];
       const all = [...rows, ...extra, ...tail];

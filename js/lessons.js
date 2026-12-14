@@ -764,7 +764,7 @@ const pages={
   "value": "Boundaries",
   "title": "How long could you spend getting one slide just right?",
   "why": "You meant to design an exercise. Forty minutes later you’re still choosing a font. Before you start, decide what you want to have in hand and how much time it’s worth.",
-  "here": "Daily review’s “Fit in” reserves time for a card. To timebox it, stop at the end and review what you made. Decide whether another stretch is worth it.",
+  "here": "In Timeboxing, pick a card and choose “Fit in” to set a start and duration. At the end, look at what you made. Finish, give it more time or decide when to come back. The card stays open until you mark it done.",
   "cue": "When the deadline is real",
   "skip": "Keep the delivery date. Reaching the end of a timebox can leave the task open.",
   "related": "daily",
@@ -791,7 +791,7 @@ const pages={
 };
 const benefitLead=p=>p.kind.startsWith("App view")?"With this view you get":"With this method you get";
 
-const featured=['six','buckets','inbox','projects','tree','waiting','weekly','horizons','matrix','now','daily'];
+const featured=['six','buckets','timeboxing','inbox','projects','tree','waiting','weekly','horizons','matrix','now','daily'];
 const sections=[
  ['Try a decision',['tree','timeboxing','projects','matrix','clarify']],
  ['Choose what gets your time',['six','buckets','now','daily','forecast','flagged','nearby']],

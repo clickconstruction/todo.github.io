@@ -5,28 +5,32 @@ import { db, app, sb, run, syncRow, esc, byId, openSheet, $, toast } from '../st
 import { startOfToday, addDays } from '../dates.js';
 import { calendarEvents, liveCalendars } from '../calendars.js';
 import { freeSlots, busyBlocks, eventOf, icsCalendar, googleCalendarUrl } from '../schedule.js';
+import { ownEvents } from '../events.js';
 import { dayKey } from '../gtd.js';
 
 const DAY_FROM = 7; const DAY_TO = 19; // slots are offered between 7am and 7pm
 const fmtT = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60}` : ''}` : `${m} min`);
 
-export function slotsFor(key, t, need) {
-  const day = new Date(`${key}T00:00:00`);
-  const events = liveCalendars().some((c) => c.enabled) ? calendarEvents(key, key) : [];
-  const onDay = db.tasks.filter((x) => x.scheduled_at && dayKey(new Date(x.scheduled_at)) === key);
-  const from = new Date(day); from.setHours(DAY_FROM, 0, 0, 0);
-  const to = new Date(day); to.setHours(DAY_TO, 0, 0, 0);
-  return freeSlots(busyBlocks(events, onDay, t.id), from.getTime(), to.getTime(), need).slice(0, 6);
+function busyFor(key, id, through = key) {
+  const events = [...(liveCalendars().some(c => c.enabled) ? calendarEvents(key, through) : []), ...ownEvents(key, through)];
+  return busyBlocks(events, db.tasks, id);
 }
 
-export function openSchedule(t, { onDone = () => {} } = {}) {
+export function slotsFor(key, t, need) {
+  const day = new Date(`${key}T00:00:00`);
+  const from = new Date(day); from.setHours(DAY_FROM, 0, 0, 0);
+  const to = new Date(day); to.setHours(DAY_TO, 0, 0, 0);
+  return freeSlots(busyFor(key, t.id), from.getTime(), to.getTime(), need).slice(0, 6);
+}
+
+export function openSchedule(t, { onDone = () => {}, timeboxDay = null } = {}) {
   const need = t.scheduled_minutes || t.estimate_minutes || 30;
   const today = startOfToday();
   const cur = t.scheduled_at ? new Date(t.scheduled_at) : null;
-  let key = cur ? dayKey(cur) : dayKey(today);
+  let key = cur ? dayKey(cur) : timeboxDay || dayKey(today);
   let at = cur ? `${String(cur.getHours()).padStart(2, '0')}:${String(cur.getMinutes()).padStart(2, '0')}` : '';
-  const sheet = openSheet(`<form method="dialog" class="gtd-sheet sched-form"><h2>Schedule it</h2><p class="gtd-item">${esc(t.title)}</p>
+  const sheet = openSheet(`<form method="dialog" class="gtd-sheet sched-form"><h2>${timeboxDay ? 'Timebox' : 'Schedule it'}</h2><p class="gtd-item">${esc(t.title)}</p>
     <div class="chip-row" data-days></div>
     <div class="grid2"><label>Day<input type="date" name="day" value="${key}" min="${dayKey(today)}"></label>
       <label>How long<select name="minutes">${[15, 30, 45, 60, 90, 120, 180, 240].concat(need).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b).map((m) => `<option value="${m}" ${m === need ? 'selected' : ''}>${fmtMin(m)}</option>`).join('')}</select></label></div>
@@ -44,6 +48,12 @@ export function openSchedule(t, { onDone = () => {} } = {}) {
     $('[data-slots-title]', form).textContent = slots.length ? `Free ${key === dayKey(today) ? 'today' : 'that day'}${hasCal ? ' (from your calendars)' : ''}` : 'No free slot that long between 7am and 7pm';
     $('[data-slots]', form).innerHTML = slots.map((s) => { const v = `${String(new Date(s.start).getHours()).padStart(2, '0')}:${String(new Date(s.start).getMinutes()).padStart(2, '0')}`; return `<button type="button" class="sched-slot ${form.elements.time.value === v ? 'on' : ''}" data-slot="${v}"><span>${fmtT(s.start)} – ${fmtT(s.end)}</span><span class="hint">${fmtMin(s.minutes)}</span></button>`; }).join('');
     const v = form.elements.time.value;
+    if (timeboxDay && v) {
+      const start = new Date(`${key}T${v}:00`);
+      const end = new Date(start.getTime() + mins * 60000);
+      $('[data-go]', form).textContent = `Save ${fmtT(start)} – ${fmtT(end)}`;
+      return;
+    }
     $('[data-go]', form).textContent = v ? `Schedule ${fmtT(new Date(`${key}T${v}:00`).toISOString())}` : 'Schedule';
   };
   form.addEventListener('click', (e) => {
@@ -60,6 +70,16 @@ export function openSchedule(t, { onDone = () => {} } = {}) {
     const v = form.elements.time.value;
     if (!v) { form.elements.time.focus(); $('[data-slots-title]', form).textContent = 'Pick a free slot or a time'; return; }
     const start = new Date(`${form.elements.day.value}T${v}:00`);
+    if (timeboxDay) {
+      const end = new Date(start.getTime() + Number(form.elements.minutes.value) * 60000);
+      const overlap = busyFor(key, t.id, dayKey(end)).some(b => Date.parse(b.start) < end.getTime() && Date.parse(b.end) > start.getTime());
+      if (overlap || start.getTime() < Date.now() - 60000) {
+        draw();
+        $('[data-slots-title]', form).textContent = overlap ? 'That overlaps another commitment. Choose a different time.' : 'That start has passed. Choose a later time.';
+        form.elements.time.focus();
+        return;
+      }
+    }
     sheet.close();
     const row = await patch(t, { scheduled_at: start.toISOString(), scheduled_minutes: Number(form.elements.minutes.value), planned_at: start.toISOString() });
     toast(`Scheduled ${start.toLocaleDateString(undefined, { weekday: 'short' })} ${fmtT(start.toISOString())}`, [{ label: 'Add to Google', run: () => addToGoogle(row) }, { label: 'Apple', run: () => addToApple(row) }]);
