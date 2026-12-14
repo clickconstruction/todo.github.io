@@ -1,3 +1,4 @@
+import { draftStrip, draftAction, watchDrafts, setupDrafting } from '../inbox-drafts.js';
 // Clarify (Process Inbox): one item at a time, one decision each. 1 Next action · 2 Do it now
 // (2-minute timer) · 3 Delegate · 4 Project · 5 Someday · 6 Tickler · 7 Trash · 8 Reference · 9 Slipbox,
 // in three rows by the question they answer (do something · not now · not an action). On a wide screen
@@ -304,13 +305,6 @@ function claudeBar(s) {
     <button type="button" class="cl-sug" data-clarify="submit-suggestion" title="Apply this suggestion (⏎)"><span class="cl-sug-ok" aria-hidden="true">✓</span>${esc(what)}${rest.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}<kbd>⏎</kbd></button>
     <div class="cl-claude-foot"><button type="button" class="btn small" data-clarify="dismiss-suggestion">Dismiss</button><span class="hint">Or pick another choice on the right; nothing changes until you press.</span></div></div>`;
 }
-// How many items have one, and a prompt that asks your assistant to draft the rest.
-function draftLine(queue) {
-  const n = queue.filter(pendingSuggestion).length;
-  const words = n ? `${n} of ${queue.length} ${n === 1 ? 'has' : 'have'} a suggestion from your assistant` : 'No suggestions from your assistant yet';
-  const btn = n < queue.length ? '<button type="button" class="link-btn" data-clarify="draft-prompt" aria-haspopup="dialog">Draft my Inbox…</button>' : '';
-  return `<div class="cl-draft"><span aria-hidden="true">✦</span><span>${words}</span>${btn}</div>`;
-}
 const KIND = { next_action: 'next', done: 'now' }; // the suggestion's decision names → the choice they count as
 // Submit: the suggestion goes through the same code as the choice it names. applied_at is written in the same update
 // where there is one, else right after the step succeeds (replacing the resolved_at the trigger stamps as the item
@@ -388,14 +382,14 @@ async function applySuggestion(t, s) {
   record(snap, KIND[s.decision] || s.decision, undo);
   toast(msg);
 }
-function openInboxPrompt() {
+export function openInboxPrompt() {
   const dlg = document.querySelector('#sheet2');
   dlg.innerHTML = `<form method="dialog" class="inbox-request">
     <div class="ir-head"><h2 id="ir-title">Draft my Inbox</h2><button type="button" data-ir-close aria-label="Close">×</button></div>
-    <p>Copy one request and paste it into your assistant. You’ll review the suggestions here before anything changes.</p>
+    <section class="ir-plain" data-draft-setup></section>
     <section class="ir-plain">
-      <strong>Already connected or unsure?</strong>
-      <p>Start here for ChatGPT, Codex or Claude. If your assistant can list your Inbox, you’re connected.</p>
+      <strong>Use another assistant</strong>
+      <p>Copy a request to ChatGPT, Codex or Claude if it can access your Inbox.</p>
       <button type="button" class="btn primary" data-copy-way="plain">Copy Inbox request</button>
       <div data-ir-manual hidden><label>Copy this request by hand<textarea rows="5" readonly></textarea></label></div>
     </section>
@@ -414,6 +408,7 @@ function openInboxPrompt() {
   };
   dlg.addEventListener('close', unlabel, { once: true });
   form.querySelectorAll('[data-ir-close]').forEach(b => { b.onclick = () => dlg.close(); });
+  setupDrafting(form);
   const plain = form.querySelector('[data-copy-way="plain"]');
   plain.onclick = async () => {
     try {
@@ -431,7 +426,7 @@ function openInboxPrompt() {
   };
   form.querySelector('[data-copy-way="pair"]').onclick = () => { unlabel(); copyWithPairing(DRAFT_PROMPT); };
   if (!dlg.open) dlg.showModal();
-  plain.focus();
+  (form.querySelector('[data-enable-drafting]') || plain).focus();
 }
 
 export function viewClarify() {
@@ -451,7 +446,8 @@ export function viewClarify() {
     ${t && !s.classic && !s.mode ? '<button class="btn small" data-clarify="undo" '+(s.history.length ? '' : 'disabled')+'>↶ Undo</button><button class="btn small" data-clarify="skip">Skip →</button>' : ''}
     </div>`;
   const head = `${openReview() ? '<a class="back" href="#weekly/inbox">‹ Weekly Review</a>' : ''}<div class="view-head"><h1 class="inbox">Process Inbox</h1>${controls}</div>
-    <div class="cl-sub">${t ? `<b class="cl-count">${s.done + 1} of ${total}</b><span>${remaining - 1 + s.skipped.size} to go</span>` : `<span class="cl-count">${s.done} of ${total}</span>`}${progressBar(s.done, total)}</div>`;
+    <div class="cl-sub">${t ? `<b class="cl-count">${s.done + 1} of ${total}</b><span>${remaining - 1 + s.skipped.size} to go</span>` : `<span class="cl-count">${s.done} of ${total}</span>`}${progressBar(s.done, total)}</div>
+    ${total>s.done?'<div data-draft-strip>'+draftStrip(s,clarifyQueue())+'</div>':''}`;
   if (!t) {
     const c = s.counts;
     const summary = CHOICES.filter(([k]) => c[k]).map(([k, l]) => `${c[k]} ${l.toLowerCase()}`).join(' · ');
@@ -486,10 +482,9 @@ export function viewClarify() {
     return `${head}<div class="cl-stage rv-stage"><div class="cl-cols"><div class="cl-left">
       ${itemCard(t,true)}${quick}
       </div><div class="cl-right">${rev}</div></div></div>
-      <div class="rv-more"><span class="hint">1–9 Classic decisions · S skip · Z undo</span>
-      ${draftLine(clarifyQueue().filter((x) => !s.skipped.has(x.id)))}</div>`;
+      <div class="rv-more"><span class="hint">1–9 Classic decisions · S skip · Z undo</span></div>`;
   }
-  return `${head}${draftLine(clarifyQueue().filter((x) => !s.skipped.has(x.id)))}<div class="cl-stage"><div class="cl-cols"><div class="cl-left">${itemCard(t)}${legacy}</div><div class="cl-right">${body}</div></div></div>
+  return `${head}<div class="cl-stage"><div class="cl-cols"><div class="cl-left">${itemCard(t)}${legacy}</div><div class="cl-right">${body}</div></div></div>
     <div class="cl-bar"><button class="btn small" data-clarify="undo" ${s.history.length ? '' : 'disabled'}>↶ Undo</button><span class="hint cl-keys">1–9 choose · ⏎ save · Esc back</span><button class="btn small" data-clarify="skip">Skip →</button></div>`;
 }
 
@@ -498,6 +493,7 @@ let drawing = false;
 export function mountClarify() {
   const s = state();
   drawing = false;
+  watchDrafts(() => draftStrip(s,clarifyQueue()));
   if (document.querySelector('[data-rv-card]')) mountRevitalize(s);
   document.querySelectorAll('[data-cl-thumb]').forEach(async (img) => { try { img.src = await signedUrl(img.dataset.clThumb); } catch { img.remove(); } });
   const form = document.querySelector('[data-clarify-form="next"]');
@@ -587,6 +583,8 @@ export async function clarifyAction(action) {
   const s = state();
   const t = current();
   if (s.revPending) return;
+  if (action === 'draft-prompt') { openInboxPrompt(); return; }
+  if (action.startsWith('draft-')) { draftAction(action,s,clarifyQueue()); return; }
   if (action === 'previous') {
     while (s.revBack?.length) {
       const id = s.revBack.pop();
@@ -620,7 +618,6 @@ export async function clarifyAction(action) {
       toast('Suggestion dismissed', [{ label: 'Undo', run: async () => { const [r] = await run(sb.from('tasks').update({ suggestion: cs }).eq('id', t.id).select()); syncRow('tasks', t, r); app.render(); } }]);
       break;
     }
-    case 'draft-prompt': openInboxPrompt(); return;
     case 'project': s.mode = 'project'; break;
     case 'reference': s.mode = 'reference'; break;
     case 'now': s.mode = 'now'; s.timerStart = Date.now(); stopTimer(); break;

@@ -195,6 +195,7 @@ export function renderRevitalize(session,t){
     <div class="rv-head"><strong>✦ Revitalized card</strong>${tools}</div>
     ${guidance(ctx)}
     <div class="rv-flex rv-caption">${description?'<small>'+description+'</small>':''}
+      ${c.agent?.revision&&!busyDraft(c)?'<button type="button" class="btn small" data-clarify="dismiss-suggestion">Dismiss draft</button>':''}
       ${button('copy','Copy draft request','','','Copy a request for an assistant to draft this card')}
       ${offers?button('useAll','✓ Use all','','rv-alt'):''}</div>
     ${groups.map((g,i)=>group(ctx,g,i)).join('')}

@@ -140,3 +140,17 @@
 .inbox-request details[open] :is(p,button) { margin-bottom:12px; }
 .inbox-request textarea { width:100%; font-size:16px; }
 .inbox-request .ir-foot { justify-content:flex-end; }
+
+/* Process Inbox batch strip. With no AI and no drafts only setup is visible. */
+[data-draft-strip] .cl-draft{justify-content:space-between;margin:0 0 12px;row-gap:10px}
+[data-draft-strip] .draft-panel{position:relative;overflow:hidden;background:color-mix(in srgb,#8272f4 8%,var(--surface));border:1px solid color-mix(in srgb,#8272f4 28%,var(--line));padding:12px 16px;border-radius:14px}
+.cl-draft strong,.draft-row b{display:block;color:var(--text);font-size:15px;font-weight:600}
+.cl-draft small,.draft-row small{display:block;font-size:13px;line-height:1.45;color:var(--muted);margin-top:3px}
+.draft-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.draft-actions button{min-height:36px}
+.draft-actions .draft-start{background:#5643ce;color:#fff;border-color:transparent;padding-inline:15px}
+.draft-actions .draft-start:hover{background:#4936ba}
+.cl-draft progress{position:absolute;bottom:0;left:0;width:100%;height:4px;accent-color:#7564ed;border:0}
+.draft-row{display:block;width:100%;text-align:left;padding:14px 6px;background:none;border:0;border-top:1px solid var(--line);cursor:pointer;overflow-wrap:anywhere}
+.draft-row:hover{background:var(--surface-2)}
+@media(max-width:620px){.draft-actions button,.draft-actions .link-btn{min-height:42px}.draft-actions{gap:6px 11px}}

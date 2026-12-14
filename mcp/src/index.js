@@ -7,7 +7,8 @@
 // below is explicitly scoped to the token owner's user_id.
 
 import PostalMime from 'postal-mime';
-import { pendingSuggestion, suggestionLine } from '../../js/inbox-suggestion.js';
+import { draftRequest, drainDrafts } from './draft-inbox.js';
+import { STEP_GUIDANCE, pendingSuggestion, suggestionLine } from '../../js/inbox-suggestion.js';
 import { FIELD_DEFAULTS, normalizeFieldPreferences } from '../../js/field-policy.js';
 import { handleGeo, makePlaceResolver, loadPlaceData, decodeSnapshot } from './geo.js';
 import { sendDueReminders, sendReviewReminders, sendDailyReminders } from './reminders.js';
@@ -47,7 +48,7 @@ const SERVER_INFO = { name: 'todotooling', version: '0.1.0' };
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const INSTRUCTIONS = `Todo Tooling is the user's GTD system. Capture anything new with capture (it lands in the Inbox).
 Every action can carry the user's gain (why it is worth doing). A project's gain is its purpose. Follow the user's field_preferences in settings and any field_skips on the card when prompting for missing fields. Always allow quick capture. Never present your wording as theirs. Use gain_suggested or gains action suggest for your own draft, or revision.gain when drafting an Inbox proposal.
-When asked to draft or process the Inbox, call list_inbox and suggest only for missing ids via clarify_item mode "suggest" (batch in items, short note each, existing projects, tags and people only). For Revitalize Card include useful edits in revision. Prefer next_action for a breakdown. Respect field_preferences and per-card field_skips. Never volunteer unnecessary fields. The user reviews drafts in Process Inbox. Show the entire revision including steps before asking for approval. Apply a proposal with decision "suggested" only on explicit approval. Use mode "do" only when asked to act directly.
+When asked to draft or process the Inbox, call list_inbox and suggest only for missing ids via clarify_item mode "suggest" (batch in items, short note each, existing projects, tags and people only). For Revitalize Card include useful edits in revision. Prefer next_action for a breakdown. ${STEP_GUIDANCE} Respect field_preferences and per-card field_skips. Never volunteer unnecessary fields. The user reviews drafts in Process Inbox. Show the entire revision including steps before asking for approval. Apply a proposal with decision "suggested" only on explicit approval. Use mode "do" only when asked to act directly.
 Delegation: delegate (or update_task waiting_on + follow_up) makes an item wait on a person; it is then not a next action. You never send anything: delegate and draft_nudge return a drafted message and mailto/sms link for the user to send. Each card keeps a contact log of how and when its person was told: pass via (email, text, in_person, phone, chat, task_list) and, when it was earlier, asked_at to delegate once the user says how they told them, and via to draft_nudge once a nudge has gone; contact_log reads and corrects the log. Record only what the user says happened. list_waiting shows follow-ups due, with each card's contacts; add_agenda_item/list_agenda keep what to discuss with someone. People: list_people, save_person.
 Tickler: tickle puts an item (or a new reminder) out of sight until a day, then it is back in the Inbox. Reference: search_reference / save_reference hold non-actionable information (codes, warranties); reveal hidden values only when the user asks. Energy (low/medium/high) is set with update_task and filtered with list_tasks max_energy.
 Use planned for when the user intends to work on something and due only for hard deadlines; flagged means "important now". Dates are YYYY-MM-DD in the user's timezone; a plain date lands at the user's default time (Settings → Dates).
@@ -93,6 +94,9 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     if (url.pathname === '/' && request.method === 'GET') {
       return text('Todo Tooling MCP server. Endpoint: POST /mcp with Authorization: Bearer <token from todotooling.com Settings>.');
+    }
+    if (url.pathname === '/draft-inbox') {
+      return draftRequest(request, env, ctx, (path, opts) => rest(env, path, opts), json);
     }
     if (url.pathname === '/push/test') {
       if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
@@ -153,6 +157,8 @@ export default {
   async scheduled(event, env, ctx) {
     if (!(env.SUPABASE_SECRET_KEY || '').trim() || !(env.VAPID_PRIVATE_JWK || '').trim()) return;
     const r = (path, opts) => rest(env, path, opts);
+    // Pick up a requested batch even if the user closed the tab. No automatic starts.
+    if (env.AI) ctx.waitUntil(drainDrafts(env, r, null));
     ctx.waitUntil(Promise.all([
       sendDueReminders(env, r).then((x) => { if (x.due) console.log('reminders', x); }),
       sendQueuedTests(env, r).then((n) => { if (n) console.log('queued tests', n); }),

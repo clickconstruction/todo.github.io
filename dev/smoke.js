@@ -2890,7 +2890,7 @@ async function inboxSuggestions(check) {
   await go('#clarify'); await wait(150);
   check('an item with a suggestion comes first', has('.cl-item', 'build a 2m telescope'), text('.cl-item'));
   check('the suggestion shows in words, with the note and a Submit', has('[data-cl-claude]', 'assistant suggests', 'next action', 'in click plumbing', '@phone', 'a call for the job') && !!$('[data-cl-claude] .cl-sug'), text('[data-cl-claude]'));
-  check('the count line gives the draft count and one way to open the dialog', has('.cl-draft', '1 of 2 has a suggestion', 'draft my inbox') && $$('.cl-draft button').length === 1 && !!$('.cl-draft [aria-haspopup="dialog"]'), text('.cl-draft'));
+  check('the count line shows existing drafts even when built-in drafting is off', has('.cl-draft', 'review drafts (1)', 'set up drafting') && $$('.cl-draft button').length === 2 && !!$('.cl-draft [aria-haspopup="dialog"]'), text('.cl-draft'));
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(300);
   const t13 = byId(db.tasks, 't13');
   check('⏎ submits: filed in the project with the tag, the suggestion stamped applied', !t13.in_inbox && t13.project_id === 'p1' && db.taskTags.some((l) => l.task_id === 't13' && l.tag_id === 'g2') && !!(t13.suggestion && t13.suggestion.applied_at), JSON.stringify(t13.suggestion));
@@ -4862,7 +4862,7 @@ async function clarifyTwoCol(check) {
   keyS('z'); await until(() => first.in_inbox);
   check('…and Undo puts it back', first.in_inbox && !first.project_id && has('.cl-sub', '1 of'));
   // The app's own suggestion says whose it is: the line above it speaks of Claude's.
-  check('the suggestion says it is the app’s, from similar items', has('.cl-left [data-cl-own]', 'the app suggests', 'similar items') && has('.cl-draft', 'no suggestions from your assistant yet'), text('.cl-left [data-cl-own]'));
+  check('the suggestion says it is the app’s, from similar items', has('.cl-left [data-cl-own]', 'the app suggests', 'similar items') && has('.cl-draft', 'set up drafting') && !$('[data-clarify=draft-review]'), text('.cl-left [data-cl-own]'));
   // The title is edited where it stands: a click turns it into a field of the same size, in the same place.
   const { db, byId } = await import('/js/state.js');
   const card = () => byId(db.tasks, 't12');
@@ -4952,7 +4952,7 @@ async function pairing(check) {
   await go('#clarify'); await wait(80);
   const request = () => $('[data-clarify="draft-prompt"]').click();
   request(); await wait(80);
-  check('One Inbox dialog, plain request focused and setup closed', $('#sheet2').open && !$('#sheet2 details').open && document.activeElement === $('#sheet2 [data-copy-way=plain]') && !t.pairing_codes.length);
+  check('One Inbox dialog, opt-in focused and pairing closed', $('#sheet2').open && !$('#sheet2 details').open && document.activeElement === $('#sheet2 [data-enable-drafting]') && !t.pairing_codes.length);
   $('#sheet2 summary').click();
   $('#sheet2 [data-ir-close]').click();
   check('Viewing setup and cancelling makes no code', !$('#sheet2').open && !t.pairing_codes.length);

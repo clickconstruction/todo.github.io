@@ -1,12 +1,12 @@
 // GTD practices for agents: Clarify one Inbox item, People (Waiting For + Agendas), Delegate (drafts a
 // message for the user to send; nothing is sent from here), the Tickler, and Reference. Same rules as
 // the app (js/gtd.js). People and reference items are archived, never deleted.
-import { SUGGESTION_DECISIONS as DECISIONS, hasRevision, pendingSuggestion, suggestionLine } from '../../js/inbox-suggestion.js';
+import { STEP_GUIDANCE, SUGGESTION_DECISIONS as DECISIONS, hasRevision, pendingSuggestion, suggestionLine } from '../../js/inbox-suggestion.js';
 const ENERGY = ['low', 'medium', 'high'];
 const MINUTES = { type: 'integer', minimum: 1, maximum: 10080 };
 const REVISION = {
   type: 'object', additionalProperties: false, minProperties: 1,
-  description: 'Mode suggest only. Proposed edits for next_action or delegate, pending review in Process Inbox. Include only useful fields. Use next_action for a breakdown.',
+  description: 'Mode suggest only. Proposed edits for next_action or delegate, pending review in Process Inbox. Include only useful fields. Use next_action for a breakdown. ' + STEP_GUIDANCE,
   properties: {
     title: { type: 'string' }, gain: { type: 'string', maxLength: 500 }, notes: { type: 'string', description: 'Full proposed notes, preserving existing context' },
     estimate_minutes: MINUTES, due: { type: 'string', description: 'YYYY-MM-DD, hard deadlines only' },
@@ -23,7 +23,7 @@ const ymd = (v, what) => {
   return v;
 };
 // Validate again on Submit. A pending suggestion is data, never an arbitrary patch for the RPC.
-function revisionOf(input, decision) {
+export function revisionOf(input, decision) {
   if (!['next_action', 'delegate'].includes(decision)) throw new Error('revision requires next_action or delegate.');
   const check = (obj, props, label) => {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !Object.keys(obj).length || Object.keys(obj).some((key) => !Object.hasOwn(props, key))) throw new Error(`${label} needs one or more of ${Object.keys(props).join(', ')}.`);

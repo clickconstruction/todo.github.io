@@ -76,6 +76,7 @@ export function viewSettings() {
     <h2 class="section-title">Field preferences</h2>
     <p class="view-sub" style="margin-bottom:8px">Choose which missing fields to flag in Process Inbox, Six and <a href="#full">Full Review</a>.</p>
     <button type="button" class="btn" data-setting-fields aria-haspopup="dialog">Field preferences</button>
+    <button type="button" class="btn" data-setting-drafting aria-haspopup="dialog">Inbox drafting</button>
     <h2 class="section-title">Agent access (MCP)</h2>
     <p class="view-sub">Tokens let AI agents like Claude read and update your todos through <code>${MCP_URL}</code>. Agent tokens have full access to your account; location keys (from Nearby → Alerts) can only trigger alerts. Revoke any you no longer use. A token stays in the browser it was made in, so if a connection drops you can copy it again here; anywhere else, make a new one.</p>
     <div class="set-token-acts"><button class="btn primary" data-act="new-token">Create token</button>
@@ -386,6 +387,7 @@ function keyboardSection() {
 }
 
 document.addEventListener('click', async (e) => {
+  if (e.target.closest?.('[data-setting-drafting]')) { (await import('./clarify.js')).openInboxPrompt(); return; }
   const fields = e.target.closest?.('[data-setting-fields]');
   if (fields) { openFieldPreferences(null, undefined, fields); return; }
   const cp = e.target.closest && e.target.closest('[data-copy-folder-script]');
