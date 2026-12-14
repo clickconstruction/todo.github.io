@@ -17,7 +17,11 @@ import { ENERGY, isTickled, returnedFromTickler, suggestFor, makeSomeday, fileTo
 import { openDelegate, openTickle } from '../editors/gtd.js';
 import { openReview } from './weekly.js';
 import { isWeak } from '../gain.js';
-import { pendingSuggestion, suggestionWords, DRAFT_PROMPT } from '../inbox-suggestion.js';
+import { hasRevision, pendingSuggestion, suggestionWords, DRAFT_PROMPT } from '../inbox-suggestion.js';
+// Revitalize is the default. [data-clarify="classic"] switches to the original
+// one-press workflow. 1–9 still choose classic decisions. Enter in a draft
+// never files it. A revision always returns to the explicit review.
+import { renderRevitalize, mountRevitalize, undoRevision, refreshDirty, guardDraft, revKey } from '../revitalize/card.js';
 import { sourceButton } from '../folders.js';
 
 export const CHOICES = [
@@ -160,6 +164,8 @@ function record(snap, kind, undo = null) {
 export async function undoLast() {
   if (titleSave) await titleSave;
   const s = state();
+  if (s.revPending) return;
+  if (s.history.at(-1)?.undo_id) return undoRevision(s);
   const h = s.history.pop();
   if (!h) return;
   const t = byId(db.tasks, h.id);
@@ -196,18 +202,19 @@ function startTimer() {
 const progressBar = (n, total) => `<div class="cl-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${n}" aria-label="${n} of ${total}"><i style="width:${total ? Math.round((n / total) * 100) : 100}%"></i></div>`;
 const WHEN = () => [['', 'No date'], [dayKey(startOfToday()), 'Today'], [dayKey(addDays(startOfToday(), 1)), 'Tomorrow']];
 
-function itemCard(t) {
+function itemCard(t, revitalizing = false) {
   const files = attachmentsFor('task_id', t.id).length;
   const meta = [`Captured ${esc(fmtDate(t.created_at))}`, returnedFromTickler(t) && '📆 from the tickler', files && `📎 ${files}`].filter(Boolean).join(' · ');
   const pics = attachmentsFor('task_id', t.id).filter((a) => a.mime.startsWith('image/')).slice(0, 4);
-  return `<div class="cl-item">${titleBlock(t)}<span class="cl-meta">${meta}</span>
+  return `<div class="cl-item">${revitalizing ? '<span class="rv-current">Current card</span><b class="rv-title">'+titleHtml(t.title)+'</b>' : titleBlock(t)}<span class="cl-meta">${meta}</span>
     ${pics.length ? `<div class="cl-pics">${pics.map((a) => `<img class="cl-thumb" data-cl-thumb="${esc(a.path)}" alt="${esc(a.name)}">`).join('')}</div>` : ''}
     ${t.notes ? `<p class="cl-notes">${esc(t.notes.slice(0, 400))}${t.notes.length > 400 ? '…' : ''}</p>` : ''}
-    <label class="gain-card cl-gain-row"><span class="gain-label"><span aria-hidden="true">✦</span> What do I gain?</span>
+    ${revitalizing ? '' : `<label class="gain-card cl-gain-row"><span class="gain-label"><span aria-hidden="true">✦</span> What do I gain?</span>
       <input type="text" data-cl-gain="${t.id}" value="${esc(t.gain || '')}" maxlength="500" placeholder="Say it in one line, or skip" autocomplete="off"></label>
-    ${t.gain_by === 'agent' ? '<span class="chip sug">Claude suggested</span>' : ''}
-    <div class="cl-acts"><button type="button" class="btn small" data-task="${t.id}">Edit details</button>${sourceButton(t.source_link)}<button type="button" class="btn small" data-clarify="ask" title="Copy this item for Claude, to paste into a chat (c). C offers the usual asks.">Ask Claude…<kbd>c</kbd></button></div></div>
-    ${isWeak(t) ? `<div class="gain-weak cl-gain"><p>No gain written, and you’ve skipped this ${t.clarify_skips} times.</p>
+    ${t.gain_by === 'agent' ? '<span class="chip sug" role="img" aria-label="Assistant suggestion" title="Assistant suggestion">✦</span>' : ''}
+    `}
+    <div class="cl-acts"><button type="button" class="btn small" data-task="${t.id}">Edit details</button>${sourceButton(t.source_link)}<button type="button" class="btn small" data-clarify="ask" title="Copy this item to paste into a chat (c). C offers the usual asks.">Ask assistant…<kbd>c</kbd></button></div></div>
+    ${!revitalizing && isWeak(t) ? `<div class="gain-weak cl-gain"><p>No gain written, and you’ve skipped this ${t.clarify_skips} times.</p>
       <div class="st-btns"><button class="btn small" data-cl-gain-focus>Add a gain</button><button class="btn small" data-clarify="someday">Someday</button><button class="btn small" data-clarify="trash">Drop</button></div></div>` : ''}`;
 }
 
@@ -290,15 +297,15 @@ const namesFor = (s) => ({
 });
 function claudeBar(s) {
   const [what, ...rest] = suggestionWords(s, namesFor(s));
-  return `<div class="cl-claude" data-cl-claude><div class="cl-claude-head"><span class="chip sug">✦ Claude suggests</span>${s.note ? `<span class="cl-claude-note">${esc(s.note)}</span>` : ''}</div>
-    <button type="button" class="cl-sug" data-clarify="submit-suggestion" title="Do what Claude suggests (⏎)"><span class="cl-sug-ok" aria-hidden="true">✓</span>${esc(what)}${rest.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}<kbd>⏎</kbd></button>
+  return `<div class="cl-claude" data-cl-claude><div class="cl-claude-head"><span class="chip sug">✦ Assistant suggests</span>${s.note ? `<span class="cl-claude-note">${esc(s.note)}</span>` : ''}</div>
+    <button type="button" class="cl-sug" data-clarify="submit-suggestion" title="Apply this suggestion (⏎)"><span class="cl-sug-ok" aria-hidden="true">✓</span>${esc(what)}${rest.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}<kbd>⏎</kbd></button>
     <div class="cl-claude-foot"><button type="button" class="btn small" data-clarify="dismiss-suggestion">Dismiss</button><span class="hint">Or pick another choice on the right; nothing changes until you press.</span></div></div>`;
 }
-// How many items have one, and a prompt that asks Claude to draft the rest.
+// How many items have one, and a prompt that asks your assistant to draft the rest.
 function draftLine(queue) {
   const n = queue.filter(pendingSuggestion).length;
-  const words = n ? `${n} of ${queue.length} ${n === 1 ? 'has' : 'have'} a suggestion from Claude` : 'No suggestions from Claude yet';
-  const btn = n < queue.length ? `<button type="button" class="link-btn" data-clarify="draft-prompt" title="Copy a prompt that asks Claude to draft a suggestion on each item without one">${n ? 'Copy a prompt to draft the rest' : 'Copy a prompt to draft them'}</button>` : '';
+  const words = n ? `${n} of ${queue.length} ${n === 1 ? 'has' : 'have'} a suggestion from your assistant` : 'No suggestions from your assistant yet';
+  const btn = n < queue.length ? `<button type="button" class="link-btn" data-clarify="draft-prompt" title="Copy a prompt that asks your assistant to draft a suggestion on each item without one">${n ? 'Copy a prompt to draft the rest' : 'Copy a prompt to draft them'}</button>` : '';
   // The same prompt for a computer whose Claude isn't connected yet: it carries a pairing code (js/pairing.js).
   const pair = btn ? '<span aria-hidden="true">·</span><button type="button" class="link-btn" data-clarify="draft-prompt-pair" title="The same prompt with a pairing code added, so a computer whose Claude Code has no Todo Tooling tools connects itself first. The code works once and dies in ten minutes.">or one for a computer that isn’t connected yet</button>' : '';
   return `<div class="cl-draft"><span aria-hidden="true">✦</span><span>${words}${btn ? ' ·' : ''}</span>${btn}${pair}</div>`;
@@ -389,10 +396,18 @@ export function viewClarify() {
   drawing = true; queueMicrotask(() => { drawing = false; }); // this draw takes the open title field with it; mountClarify puts it back
   rememberTitle();
   const t = current();
-  if (s.title && (!t || s.title.id !== t.id)) s.title = null;
+  refreshDirty(s);
+  if (s.title && (!t || s.title.id !== t.id || (!s.classic && !s.mode))) s.title = null;
   const remaining = clarifyQueue().filter((x) => !s.skipped.has(x.id)).length;
   const total = s.done + remaining + s.skipped.size;
-  const head = `${openReview() ? '<a class="back" href="#weekly/inbox">‹ Weekly Review</a>' : ''}<div class="view-head"><h1 class="inbox">Process Inbox</h1></div>
+  const previous = (s.revBack || []).some(id => s.skipped.has(id) && clarifyQueue().some(x => x.id === id));
+  const controls = `<div class="rv-tools">
+    ${previous ? '<button class="btn small" data-clarify="previous">‹ Back</button>' : ''}
+    ${s.history.at(-1)?.undo_id ? '<button class="btn small" data-task="'+esc(s.history.at(-1).id)+'">View result</button>' : ''}
+    ${t && !s.mode ? '<button class="btn small" data-clarify="classic">'+(s.classic ? '✦ Revitalize' : 'Classic decisions')+'</button>' : ''}
+    ${t && !s.classic && !s.mode ? '<button class="btn small" data-clarify="undo" '+(s.history.length ? '' : 'disabled')+'>↶ Undo</button><button class="btn small" data-clarify="skip">Skip →</button>' : ''}
+    </div>`;
+  const head = `${openReview() ? '<a class="back" href="#weekly/inbox">‹ Weekly Review</a>' : ''}<div class="view-head"><h1 class="inbox">Process Inbox</h1>${controls}</div>
     <div class="cl-sub">${t ? `<b class="cl-count">${s.done + 1} of ${total}</b><span>${remaining - 1 + s.skipped.size} to go</span>` : `<span class="cl-count">${s.done} of ${total}</span>`}${progressBar(s.done, total)}</div>`;
   if (!t) {
     const c = s.counts;
@@ -420,7 +435,18 @@ export function viewClarify() {
   // since the line above it speaks of Claude's.
   const sugBtn = sug ? `<div class="cl-own" data-cl-own><div class="cl-claude-head"><span class="chip">The app suggests</span><span>${sug.via ? 'going by its words' : 'going by similar items you’ve filed'}</span></div>
     <button type="button" class="cl-sug" data-clarify="suggested" title="File it with this project and these tags (⏎)"><span class="cl-sug-ok" aria-hidden="true">✓</span>File it as suggested<span class="chip">${esc(sug.project.name)}</span>${sug.tags.map((g) => `<span class="chip">${esc(tagLabel(g))}</span>`).join('')}<kbd>⏎</kbd></button></div>` : '';
-  return `${head}${draftLine(clarifyQueue().filter((x) => !s.skipped.has(x.id)))}<div class="cl-stage"><div class="cl-cols"><div class="cl-left">${itemCard(t)}${cs ? claudeBar(cs) : sugBtn}</div><div class="cl-right">${body}</div></div></div>
+  const modern = !s.classic && !s.mode;
+  const rev = modern ? renderRevitalize(s, t) : '';
+  const legacy = hasRevision(cs) ? (modern ? '' : '<button class="btn" data-clarify="classic">Review proposed changes</button>') : cs ? claudeBar(cs) : sugBtn;
+  if (modern) {
+    const quick = guardDraft(s, t) || !cs ? '' : legacy;
+    return `${head}<div class="cl-stage rv-stage"><div class="cl-cols"><div class="cl-left">
+      ${itemCard(t,true)}${quick}
+      </div><div class="cl-right">${rev}</div></div></div>
+      <div class="rv-more"><span class="hint">1–9 Classic decisions · S skip · Z undo</span>
+      ${draftLine(clarifyQueue().filter((x) => !s.skipped.has(x.id)))}</div>`;
+  }
+  return `${head}${draftLine(clarifyQueue().filter((x) => !s.skipped.has(x.id)))}<div class="cl-stage"><div class="cl-cols"><div class="cl-left">${itemCard(t)}${legacy}</div><div class="cl-right">${body}</div></div></div>
     <div class="cl-bar"><button class="btn small" data-clarify="undo" ${s.history.length ? '' : 'disabled'}>↶ Undo</button><span class="hint cl-keys">1–9 choose · ⏎ save · Esc back</span><button class="btn small" data-clarify="skip">Skip →</button></div>`;
 }
 
@@ -429,6 +455,7 @@ let drawing = false;
 export function mountClarify() {
   const s = state();
   drawing = false;
+  if (document.querySelector('[data-rv-card]')) mountRevitalize(s);
   document.querySelectorAll('[data-cl-thumb]').forEach(async (img) => { try { img.src = await signedUrl(img.dataset.clThumb); } catch { img.remove(); } });
   const form = document.querySelector('[data-clarify-form="next"]');
   if (form) {
@@ -516,8 +543,21 @@ export async function clarifyAction(action) {
   }
   const s = state();
   const t = current();
+  if (s.revPending) return;
+  if (action === 'previous') {
+    while (s.revBack?.length) {
+      const id = s.revBack.pop();
+      if (!s.skipped.has(id) || !clarifyQueue().some(x => x.id === id)) continue;
+      s.skipped.delete(id); s.currentId = id; s.mode = null; stopTimer(); app.render(); break;
+    }
+    return;
+  }
+  if (t && guardDraft(s,t) && !['skip','undo','unskip','draft-prompt','draft-prompt-pair'].includes(action)) {
+    toast('Apply or discard your Revitalize changes first. Skip keeps them for later.'); return;
+  }
+  if (action === 'classic') { s.classic = !s.classic; s.mode = null; app.render(); return; }
   if (action === 'undo') return undoLast();
-  if (action === 'unskip') { s.skipped.clear(); app.render(); return; }
+  if (action === 'unskip') { s.skipped.clear(); s.revBack = []; app.render(); return; }
   if (!t) return;
   const snap = snapshot(t);
   switch (action) {
@@ -530,7 +570,7 @@ export async function clarifyAction(action) {
       toast(`Filed in ${sug.project.name}`);
       return;
     }
-    case 'submit-suggestion': { const cs = pendingSuggestion(t); if (!cs) break; await applySuggestion(t, cs); return; }
+    case 'submit-suggestion': { const cs = pendingSuggestion(t); if (!cs || hasRevision(cs)) break; await applySuggestion(t, cs); return; }
     case 'dismiss-suggestion': {
       const cs = pendingSuggestion(t); if (!cs) break;
       const [row] = await run(sb.from('tasks').update({ suggestion: { ...cs, resolved_at: new Date().toISOString(), dismissed: true } }).eq('id', t.id).select()); syncRow('tasks', t, row);
@@ -544,8 +584,9 @@ export async function clarifyAction(action) {
     case 'now': s.mode = 'now'; s.timerStart = Date.now(); stopTimer(); break;
     case 'back': s.mode = null; stopTimer(); break;
     case 'skip': {
+      (s.revBack ||= []).push(t.id);
       s.skipped.add(t.id); s.mode = null; stopTimer();
-      run(sb.from('tasks').update({ clarify_skips: (t.clarify_skips || 0) + 1 }).eq('id', t.id).select()).then(([row]) => syncRow('tasks', t, row)).catch(() => {});
+      if (!guardDraft(s,t)) run(sb.from('tasks').update({ clarify_skips: (t.clarify_skips || 0) + 1 }).eq('id', t.id).select()).then(([row]) => syncRow('tasks', t, row)).catch(() => {});
       break;
     }
     case 'longer': s.mode = 'next'; stopTimer(); break;
@@ -587,6 +628,7 @@ export function clarifyKey(e) {
     if (e.key === 'Escape') { e.preventDefault(); closeTitle(false); return true; }
     return false; // typing: every other key sleeps
   }
+  if (revKey(e,state())) return true;
   if (e.metaKey || e.ctrlKey || e.altKey) return false;
   if (document.querySelector('#sheet').open || document.querySelector('#sheet2').open) return false;
   const shown = document.activeElement.closest && document.activeElement.closest('[data-cl-title]');

@@ -1863,7 +1863,7 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   await tool('update_task', { id: kava.id, waits_for: [] });
   assert(!db.task_waits.some((w) => w.task_id === kava.id), 'waits_for replaces the list ([] clears)');
 }
-// ---------- Inbox suggestions: Claude drafts, the user presses Submit ----------
+// ---------- Inbox suggestions: an assistant drafts, the user presses Submit ----------
 {
   const a = await tool('capture', { title: 'Order the backflow test kit' });
   const b = await tool('capture', { title: 'Old flyer from the trade show' });
@@ -1881,6 +1881,62 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   assert(ap.applied === 'next_action' && !ta().in_inbox && ta().suggestion.applied_at && db.task_tags.some((l) => l.task_id === a.id), 'decision "suggested" presses Submit: the item is clarified as the suggestion says and the suggestion is stamped applied');
   err = ''; try { await tool('clarify_item', { id: a.id, decision: 'suggested' }); } catch (e) { err = e.message; }
   assert(/No pending suggestion/.test(err), 'nothing pending: refused');
+}
+{ // Revitalize Card: draft a batch, then submit the exact approved changes in one RPC.
+  const card = await tool('capture', { title: 'Lighting' });
+  const other = await tool('capture', { title: 'Check reimbursement' });
+  const who = db.people.find((p) => p.user_id === UID && !p.archived_at);
+  const current = () => db.tasks.find((t) => t.id === card.id);
+  const suggest = (args) => tool('clarify_item', { mode: 'suggest', id: card.id, decision: 'next_action', ...args });
+  const fails = async (fn, pattern) => { try { await fn(); return false; } catch (e) { return pattern.test(e.message); } };
+  await tool('update_task', { id: card.id, field_skips: ['planned', 'planned'], card_intent: 'outcome' });
+  const before = await tool('get_task', { id: card.id });
+  assert(before.field_skips.join() === 'planned' && before.card_intent === 'outcome' && await fails(() => tool('update_task', { id: card.id, field_skips: ['unknown'] }), /field_skips/), 'card fields: known per-card skips and intent round trip');
+  const revision = { title: 'Improve warehouse lighting', gain: 'Lower energy costs', notes: 'Check the current fixtures', estimate_minutes: 60, due: '2027-02-02',
+    steps: [{ title: 'Count fixtures', estimate_minutes: 10 }, { title: 'Request a quote', after: [0] }] };
+  for (const invalid of [{}, { tags: ['Phone'] }, { due: '2027-02-30' }, { gain: 'a'.repeat(501) }, { estimate_minutes: -1 }, { steps: [{ title: ' ' }] },
+    { steps: [{ title: 'Do it', after: [0] }] }, { steps: [{ title: 'A' }, { title: 'B', after: [0,0] }] }, { steps: [{ title: 'Phone' }, { title: 'phone!' }] }]) {
+    assert(await fails(() => suggest({ revision: invalid }), /revision|step/) && !current().suggestion, 'invalid revision refused before writing');
+  }
+  assert(await fails(() => suggest({ revision, decision: 'trash' }), /revision/) && await fails(() => suggest({ revision, mode: 'do', tags: ['Phone'] }), /suggest/) && current().in_inbox, 'revision cannot be ignored on a direct decision or paired with trash');
+  const draft = await suggest({ items: [
+    { id: card.id, decision: 'next_action', tags: ['Phone'], flagged: false, energy: 'low', note: 'Plan the work', revision },
+    { id: other.id, decision: 'delegate', person: who.id, project: 'Dad test', planned: '2027-02-01', follow_up: '2027-02-02', revision: { title: 'Confirm reimbursement' } },
+  ] });
+  const inbox = await tool('list_inbox', { limit: 500 });
+  const s = inbox.items.find((x) => x.id === card.id).suggestion;
+  const d = inbox.items.find((x) => x.id === other.id).suggestion;
+  assert(draft.suggested === 2 && s.revision.steps[1].after[0] === 0 && s.revision.gain === revision.gain && s.tag_ids.length === 1 && s.note === 'Plan the work' && d.person_id === who.id && d.project_id && d.follow_up === '2027-02-02', 'list_inbox exposes proposed edits, placement, dependencies and handoff details');
+  assert(inbox.field_preferences.steps === 'essential' && (await tool('get_task', { id: card.id })).suggestion.at === s.at && current().title === 'Lighting' && !current().gain && current().in_inbox && !db.tasks.some((x) => x.parent_id === card.id), 'draft preserves the card and creates no steps');
+  const submit = { id: card.id, decision: 'suggested', suggested_at: s.at };
+  assert(await fails(() => tool('clarify_item', { ...submit, suggested_at: 'obsolete' }), /replaced/), 'reject approval for a replaced draft');
+  const was = current().updated_at;
+  current().updated_at = new Date(Date.parse(s.at) + 5000).toISOString();
+  assert(await fails(() => tool('clarify_item', submit), /changed/) && !current().suggestion.applied_at, 'require review after card edits');
+  current().updated_at = was;
+  const fetch = globalThis.fetch, calls = [], receipt = id();
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).includes('/rpc/revitalize_')) return fetch(url, init);
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    if (body.owner !== UID) throw new Error('wrong owner');
+    if (String(url).endsWith('revitalize_undo')) return Response.json({ task: { id: card.id } });
+    return Response.json({ task: { id: body.p_id, title: body.p_patch.title, in_inbox: !body.p_file }, steps: body.p_patch.steps || [], undo_id: receipt });
+  };
+  try {
+    const done = await tool('clarify_item', submit);
+    const [c] = calls, p = c.p_patch;
+    assert(calls.length === 1 && c.p_file && c.p_updated_at === was && c.p_id === card.id && p.resolve_suggestion && p.card_intent === 'outcome' && p.steps[1].after[0] === 0 && done.steps.length === 2 && done.undo_id === receipt, 'approved steps and dependencies submitted atomically with a revision check and Undo receipt');
+    assert(p.tag_ids[0] === s.tag_ids[0] && p.expected_tag_ids.length === 0 && p.gain === revision.gain && p.notes === revision.notes && p.title === revision.title && p.estimate_minutes === 60 && p.flagged === false && p.energy === 'low' && chicago(p.due_at) === '2027-02-02T17:00', 'submitted patch includes complete approved fields with local due time');
+    const kept = await tool('clarify_item', { id: other.id, decision: 'suggested', apply_only: true });
+    const q = calls[1].p_patch;
+    assert(kept.item.in_inbox && q.card_intent === 'delegate' && q.waiting_on === who.id && q.project_id === d.project_id && chicago(q.planned_at) === '2027-02-01T09:00' && chicago(q.follow_up_at) === '2027-02-02T09:00', 'apply only preserves the Inbox and sends approved delegation, placement and dates');
+    const undo = await tool('clarify_item', { mode: 'undo', undo_id: done.undo_id });
+    assert(undo.id === card.id && calls[2].p_undo_id === receipt, 'undo uses the owner-scoped receipt');
+    await suggest({ id: other.id, decision: 'delegate', person: who.id, project: 'Dad test', flagged: false });
+    await tool('clarify_item', { id: other.id, decision: 'suggested' });
+    assert(calls[3].p_file && calls[3].p_patch.project_id === d.project_id && calls[3].p_patch.flagged === false && calls[3].p_patch.waiting_on === who.id, 'delegation with placement alone also uses the complete patch');
+  } finally { globalThis.fetch = fetch; }
 }
 { // requests per call: whole-library reads come from one snapshot
   const real = globalThis.fetch; let count = 0; const paths = [];
@@ -2364,6 +2420,11 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   db.user_settings.push({ user_id: 'someone-else', due_minutes: 60 });
   await tool('settings', { action: 'set', planned_time: '08:15' });
   assert(db.user_settings.length === 2 && srow.planned_minutes === 495 && srow.due_minutes === 990 && db.user_settings[1].planned_minutes === undefined, 'settings set: a later save changes only the owner\'s row');
+  await tool('settings', { action: 'set', field_preferences: { gain: 'essential' } });
+  const prefs = await tool('settings', { action: 'set', field_preferences: { due: 'helpful' } });
+  assert(prefs.field_preferences.gain === 'essential' && prefs.field_preferences.due === 'helpful' && (await tool('list_inbox', {})).field_preferences.gain === 'essential' && !db.user_settings[1].field_preferences, 'field preferences merge for this account and guide drafts');
+  assert(await refuse({ action: 'set', field_preferences: { gain: 'sometimes' } }, /field_preferences/) && await refuse({ action: 'set', field_preferences: { bogus: 'helpful' } }, /field_preferences/) && srow.field_preferences.gain === 'essential', 'bad field names and priorities leave preferences unchanged');
+  assert((await tool('settings', { action: 'set', field_preferences: null })).field_preferences.gain === fresh.field_preferences.gain && !Object.keys(srow.field_preferences).length, 'reset field preferences to shared defaults');
   assert(await refuse({ action: 'set', due_time: '25:00' }, /time like/) && await refuse({ action: 'set', matrix_urgent_days: 90 }, /1 to 60/) && await refuse({ action: 'set', review_day: 'Someday' }, /day of the week/) && await refuse({ action: 'set' }, /Nothing to change/) && srow.due_minutes === 990, 'settings set: a bad time, number or day changes nothing');
   const stag = await tool('create_tag', { label: 'Settings today tag' });
   assert((await tool('settings', { action: 'set', today_tag: 'settings today tag' })).today_tag === 'Settings today tag' && srow.forecast_tag_id === stag.id && await refuse({ action: 'set', today_tag: 'No such tag' }, /No tag called/), 'settings set: the Today tag by name');

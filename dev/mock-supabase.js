@@ -28,7 +28,7 @@
   const at = (days, hour = 10) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.toISOString(); };
 
   function seed() {
-    const T = (o) => ({ user_id: uid, parent_id: null, project_id: null, in_inbox: false, notes: '', completion_note: '', flagged: false,
+    const T = (o) => ({ user_id: uid, field_skips: [], card_intent: null, complete_with_last: true, parent_id: null, project_id: null, in_inbox: false, notes: '', completion_note: '', flagged: false,
       defer_at: null, planned_at: null, due_at: null, estimate_minutes: null, completed_at: null, dropped_at: null, source: 'app',
       energy: null, daily: null, waiting_on: null, delegated_at: null, follow_up_at: null, agenda_for: null, tickler: false, reference_id: null, sort: 0, created_at: at(-20), updated_at: at(-1), ...o });
     const P = (o) => ({ user_id: uid, folder_id: null, notes: '', status: 'active', kind: 'parallel', complete_with_last: false, flagged: false,
@@ -82,7 +82,7 @@
         { id: 'pl3', user_id: uid, name: 'Old storage unit', address: '', lat: 29.9, lng: -95.5, google_place_id: null, radius_m: 402, notes: '', archived_at: at(-2), created_at: at(-30), updated_at: at(-2) },
       ],
       shelf_items: [], shelf_log: [], shelf_files: [],
-      daily_ticks: [], day_buckets: [], day_bucket_lines: [], tree_links: [], trees: [], tree_stages: [], tree_items: [], task_waits: [], events: [], perspectives: [], imports: [], settle_ops: [], review_sessions: [], review_items: [], slipbox_notes: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], task_contacts: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], api_tokens: [], pairing_codes: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], email_senders: [{ id: 'e1', user_id: uid, email: 'robert@douglasmining.com', created_at: at(-10) }],
+      revitalize_changes: [], daily_ticks: [], day_buckets: [], day_bucket_lines: [], tree_links: [], trees: [], tree_stages: [], tree_items: [], task_waits: [], events: [], perspectives: [], imports: [], settle_ops: [], review_sessions: [], review_items: [], slipbox_notes: [], project_templates: [], user_settings: [], calendars: [], people: [], people_groups: [], project_people: [], task_contacts: [], reference_items: [], weekly_reviews: [], areas: [], goals: [], checklists: [], checklist_runs: [], daily_reviews: [], api_tokens: [], pairing_codes: [], push_subscriptions: [], notifications: [], attachments: [], push_log: [], item_history: [], email_senders: [{ id: 'e1', user_id: uid, email: 'robert@douglasmining.com', created_at: at(-10) }],
     };
   }
 
@@ -543,6 +543,128 @@
   // Mirrors tasks_tree_follow(): moving a task moves its steps.
   function follow(t) { tables.tasks.filter((c) => c.parent_id === t.id).forEach((c) => { if (c.project_id !== t.project_id) { c.project_id = t.project_id; follow(c); } }); }
 
+  // Mirrors revitalize_card and revitalize_undo. Stage the full patch before writing
+  // and retain a snapshot of the affected family and its links for guarded Undo.
+  const cardFields = ['title', 'gain', 'notes', 'steps', 'project', 'tags', 'duration', 'planned', 'due', 'person', 'follow'];
+  function fieldError(table, r) {
+    if (table === 'tasks') {
+      if ('field_skips' in r && (!Array.isArray(r.field_skips) || r.field_skips.some((k) => !cardFields.includes(k)))) return 'Invalid field skips.';
+      if (r.card_intent != null && !['single', 'outcome', 'delegate', 'timebox', 'file'].includes(r.card_intent)) return 'Invalid card intent.';
+    }
+    if (table === 'user_settings' && 'field_preferences' in r) {
+      const p = r.field_preferences;
+      if (!p || typeof p !== 'object' || Array.isArray(p) || Object.entries(p).some(([k, v]) => !cardFields.includes(k) || !['essential', 'helpful', 'unnecessary'].includes(v))) return 'Invalid field preferences.';
+    }
+  }
+  function cardFamily(card) {
+    const family = new Set([card]);
+    for (const parent of family) tables.tasks.forEach((t) => { if (t.parent_id === parent && t.user_id === uid) family.add(t.id); });
+    return family;
+  }
+  function cardFingerprint(card) {
+    const family = cardFamily(card);
+    return JSON.stringify([
+      tables.tasks.filter((x) => family.has(x.id)),
+      ...['task_tags', 'task_contacts', 'notifications', 'attachments'].map((name) => tables[name].filter((x) => family.has(x.task_id))),
+      tables.task_waits.filter((x) => family.has(x.task_id) || family.has(x.waits_for)),
+      tables.tree_links.filter((x) => family.has(x.node_id) || family.has(x.requires_id)),
+      tables.tree_items.filter((x) => family.has(x.item_id)),
+    ]);
+  }
+  function revitalize(args, undo) {
+    const fail = (message) => ({ data: null, error: { message } });
+    if (args.owner != null && args.owner !== uid) return fail('Not allowed.');
+    const saved = undo && tables.revitalize_changes.find((x) => x.id === args.p_undo_id && x.user_id === uid && !x.undone_at);
+    if (undo && !saved) return fail('That undo is no longer available.');
+    const t = byTask(undo ? saved.before.id : args.p_id);
+    const before = structuredClone(t);
+    const tags = (task) => tables.task_tags.filter((x) => x.task_id === task && x.user_id === uid).map((x) => x.tag_id).sort();
+    const prior = tags(t?.id);
+    // Old browser fixtures may omit blank columns. Return explicit defaults so a
+    // client merging an Undo result also clears fields that were previously empty.
+    const output = (undo_id, steps, waits) => ({ data: structuredClone({
+      undo_id, task: { ...DEFAULTS.tasks(), suggestion: null, ...t }, steps, waits, tag_ids: tags(t.id),
+    }), error: null });
+    const write = (next, tagIds) => {
+      Object.assign(t, next, { updated_at: now() });
+      taskRules(t, before);
+      follow(t);
+      logChanges('tasks', before, t);
+      tables.notifications.filter((r) => r.task_id === t.id).forEach((r) => fireAt(r, { ...r }));
+      tables.task_tags = tables.task_tags.filter((x) => x.task_id !== t.id || x.user_id !== uid || tagIds.includes(x.tag_id));
+      for (const tag_id of tagIds) if (!prior.includes(tag_id)) tables.task_tags.push({ task_id: t.id, user_id: uid, tag_id });
+    };
+    if (undo) {
+      if (!t || saved.hash !== cardFingerprint(t.id)) return fail('This card or its steps changed. Undo would overwrite later work.');
+      tables.task_waits = tables.task_waits.filter((w) => !saved.ids.includes(w.task_id) || !saved.ids.includes(w.waits_for));
+      const dropped = saved.ids.map(byTask);
+      dropped.forEach((s) => { const old = { ...s }; s.updated_at = s.dropped_at = now(); taskRules(s, old); logChanges('tasks', old, s); });
+      Object.keys(t).forEach((k) => { if (!(k in saved.before)) delete t[k]; });
+      write(saved.before, saved.tags);
+      saved.undone_at = now();
+      return output(saved.id, dropped, []);
+    }
+    if (!t || t.user_id !== uid || !t.in_inbox || !isOpen(t) || t.parent_id) return fail('Choose an open Inbox card.');
+    if (!args.p_updated_at || args.p_updated_at !== t.updated_at) return fail('This card changed. Reload before saving.');
+    const p = args.p_patch;
+    const columns = ['title', 'gain', 'notes', 'estimate_minutes', 'planned_at', 'due_at', 'project_id', 'waiting_on', 'follow_up_at', 'field_skips', 'card_intent', 'energy', 'flagged'];
+    const meta = ['tag_ids', 'expected_tag_ids', 'steps', 'resolve_suggestion'];
+    if (!p || typeof p !== 'object' || Array.isArray(p) || typeof args.p_file !== 'boolean'
+      || Object.keys(p).some((k) => !columns.includes(k) && !meta.includes(k))) return fail('Invalid card changes.');
+    if (['tag_ids', 'expected_tag_ids', 'steps'].some((k) => k in p && !Array.isArray(p[k]))
+      || ['resolve_suggestion', 'flagged'].some((k) => k in p && typeof p[k] !== 'boolean')
+      || ['title', 'gain', 'notes'].some((k) => k in p && typeof p[k] !== 'string')) return fail('Invalid card field type.');
+    if (p.expected_tag_ids && JSON.stringify([...p.expected_tag_ids].sort()) !== JSON.stringify(prior)) return fail('This card’s tags changed. Reload before saving.');
+    const minutes = (m) => m == null || (Number.isInteger(m) && m >= 1 && m <= 100000);
+    const next = { ...t, ...structuredClone(p) };
+    meta.forEach((k) => delete next[k]);
+    const err = fieldError('tasks', next);
+    if (err) return fail(err);
+    if (!next.title.trim()) return fail('Give this card a title.');
+    if (!minutes(p.estimate_minutes) || [...(next.gain || '')].length > 500 || (next.energy != null && !['low', 'medium', 'high'].includes(next.energy))) return fail('Invalid duration, gain or energy.');
+    if (['planned_at', 'due_at', 'follow_up_at'].some((k) => p[k] != null && (typeof p[k] !== 'string' || !Number.isFinite(Date.parse(p[k]))))) return fail('Use a valid date.');
+    if (next.daily && (next.planned_at || next.due_at)) return fail('Daily cards cannot have dates.');
+    if ('gain' in p) next.gain_by = null;
+    if (next.project_id != null && (args.p_file || 'project_id' in p) && !tables.projects.some((x) => x.user_id === uid && x.id === next.project_id && ['active', 'on_hold'].includes(x.status))) return fail('Choose a live project.');
+    if (next.project_id && next.project_id !== t.project_id && [...cardFamily(t.id)].some((c) => restsOn('project:' + next.project_id, 'task:' + c)
+      || tables.tree_links.some((l) => !l.archived_at && l.node_id === c && l.requires_id === next.project_id))) return fail('Choose a project that does not conflict with these dependencies.');
+    if (next.waiting_on != null && (args.p_file || 'waiting_on' in p || 'follow_up_at' in p) && !tables.people.some((x) => x.user_id === uid && x.id === next.waiting_on && !x.archived_at)) return fail('Choose a current person.');
+    if (next.waiting_on !== t.waiting_on) { next.delegated_at = null; if (!('follow_up_at' in p)) next.follow_up_at = null; }
+    if (!next.waiting_on && (next.follow_up_at || next.card_intent === 'delegate' || (p.resolve_suggestion && t.suggestion?.decision === 'delegate'))) return fail('Choose a person for delegation or follow-up.');
+    const tagIds = p.tag_ids || prior;
+    const active = (key) => tables.tags.some((g) => g.id === key && g.user_id === uid && g.status !== 'dropped');
+    if (new Set(tagIds).size !== tagIds.length || tagIds.some((key) => !prior.includes(key) && !active(key))) return fail('Choose distinct live tags.');
+    if (args.p_file && !next.project_id && !tagIds.some(active)) return fail('Choose a project or tag before filing.');
+    next.in_inbox = !args.p_file;
+    const pending = t.suggestion && !t.suggestion.applied_at && !t.suggestion.resolved_at;
+    if (p.resolve_suggestion && !pending) return fail('That suggestion is no longer pending.');
+    if (pending && (p.resolve_suggestion || args.p_file)) next.suggestion = { ...t.suggestion, [p.resolve_suggestion ? 'applied_at' : 'resolved_at']: now() };
+    if (p.steps?.length > 40) return fail('Select up to 40 steps.');
+    const siblings = tables.tasks.filter((x) => x.parent_id === t.id);
+    const names = new Set([next.title, ...siblings.filter((x) => !x.dropped_at).map((x) => x.title)].map((x) => x.trim().toLowerCase()));
+    let sort = Math.max(-1, ...siblings.map((x) => x.sort || 0)) + 1;
+    const steps = [], waits = [];
+    for (const s of p.steps || []) {
+      if (typeof s?.title !== 'string' || !s.title.trim() || !minutes(s.estimate_minutes) || Object.keys(s).some((k) => !['title', 'estimate_minutes', 'after'].includes(k))) return fail('Invalid step.');
+      const key = s.title.trim().toLowerCase();
+      if (names.has(key)) return fail('That step repeats the card or another step.');
+      names.add(key);
+      const child = { ...DEFAULTS.tasks(), user_id: uid, id: id(), parent_id: t.id, project_id: next.project_id, title: s.title.trim(),
+        estimate_minutes: s.estimate_minutes ?? null, in_inbox: false, complete_with_last: false, sort: sort++, created_at: now(), updated_at: now() };
+      const after = s.after === undefined ? [] : s.after;
+      if (!Array.isArray(after) || new Set(after).size !== after.length || after.some((i) => !Number.isInteger(i) || !steps[i])) return fail('A dependency must name an earlier selected step.');
+      for (const i of after) waits.push({ user_id: uid, task_id: child.id, waits_for: steps[i].id, created_at: now() });
+      steps.push(child);
+    }
+    if (steps.length) next.complete_with_last = false;
+    write(next, tagIds);
+    tables.tasks.push(...steps);
+    tables.task_waits.push(...waits);
+    const receipt = { id: id(), user_id: uid, before, tags: prior, ids: steps.map((s) => s.id), hash: cardFingerprint(t.id) };
+    tables.revitalize_changes.push(receipt);
+    return output(receipt.id, steps, waits);
+  }
+
   // The shelf (books, beakers, businesses): mirrors of the rules its tables carry (migration 20261122000001;
   // the SQL is tested in supabase/tests/shelf.sql). An item is a name on one of three shelves, with or without a project; a
   // project is on the shelf at most once; nothing is deleted (an item is put away). The database, not the
@@ -590,7 +712,7 @@
   // Column defaults the real database fills in (and returns) on insert.
   const DEFAULTS = {
     pairing_codes: () => ({ expires_at: new Date(Date.now() + 600000).toISOString(), used_at: null, token_id: null, computer: null }), // the database sets the ten minutes (pairing_codes_fresh)
-    tasks: () => ({ project_id: null, parent_id: null, in_inbox: true, notes: '', completion_note: '', flagged: false, defer_at: null, planned_at: null,
+    tasks: () => ({ field_skips: [], card_intent: null, project_id: null, parent_id: null, in_inbox: true, notes: '', completion_note: '', flagged: false, defer_at: null, planned_at: null,
       due_at: null, estimate_minutes: null, completed_at: null, dropped_at: null, source: 'app', place_id: null, location_trigger: null, location_radius_m: null, repeat_rule: null, steps_in_order: false, steps_single: false, complete_with_last: true, on_unblock: 'forecast', scheduled_at: null, scheduled_minutes: null, checklist_id: null,
       energy: null, daily: null, waiting_on: null, delegated_at: null, follow_up_at: null, agenda_for: null, tickler: false, reference_id: null, gain: '', gain_cost: '', gain_by: null, gain_met: null, clarify_skips: 0, reading_type: null, reading_state: null, reading_url: null, reading_notes_done: false, important: null, folder_path: null, source_link: null }),
     projects: () => ({ folder_id: null, folder_path: null, notes: '', status: 'active', kind: 'parallel', complete_with_last: false, flagged: false, review_every_days: 7,
@@ -601,7 +723,7 @@
     places: () => ({ address: '', google_place_id: null, radius_m: 402, notes: '', archived_at: null }),
     events: () => ({ notes: '', location: '', url: '', all_day: false, project_id: null, place_id: null, task_id: null, lat: null, lng: null, drive_minutes: null, drive_from: null, source: 'app', archived_at: null }),
     calendars: () => ({ color: '#1D9E75', enabled: true, sort: 0, last_ok_at: null, last_error: null, event_count: null, archived_at: null }),
-    user_settings: () => ({ due_minutes: 1020, defer_minutes: 0, planned_minutes: 540, forecast_tag_id: null, distance_place_id: null, timezone: null, review_day: 5, review_minutes: 900, review_notify: true, review_notified_at: null, trigger_hidden: [], trigger_custom: [], purpose: '', purpose_read_at: null, vision: '', vision_year: null, vision_read_at: null, waiting_followup_days: 7, daily_notify: false, daily_minutes: 420, daily_weekdays_only: true, daily_notified_at: null, horizons_quarter_at: null, horizons_year_at: null, horizons_month_at: null, sidebar: {}, matrix_urgent_days: 7, todo_folder: null, folder_shortcut: 'Open in Finder' }),
+    user_settings: () => ({ field_preferences: {}, due_minutes: 1020, defer_minutes: 0, planned_minutes: 540, forecast_tag_id: null, distance_place_id: null, timezone: null, review_day: 5, review_minutes: 900, review_notify: true, review_notified_at: null, trigger_hidden: [], trigger_custom: [], purpose: '', purpose_read_at: null, vision: '', vision_year: null, vision_read_at: null, waiting_followup_days: 7, daily_notify: false, daily_minutes: 420, daily_weekdays_only: true, daily_notified_at: null, horizons_quarter_at: null, horizons_year_at: null, horizons_month_at: null, sidebar: {}, matrix_urgent_days: 7, todo_folder: null, folder_shortcut: 'Open in Finder' }),
     daily_reviews: () => ({ started_at: null, shutdown_at: null, focus: [], carried: [], carried_at: null, buckets: {} }),
     day_buckets: () => ({ kind: 'lines', six: false, minutes: null, archived_at: null }),
     day_bucket_lines: () => ({ task_id: null, title: '', day: null, carried_from: null, archived_at: null }),
@@ -670,6 +792,9 @@
     const exec = () => {
       if (!tables[table]) return { data: null, error: { message: `relation "${table}" does not exist` } };
       const rows = tables[table];
+      if ((table === 'tasks' || table === 'user_settings') && ['insert', 'update', 'upsert'].includes(st.op)) {
+        for (const row of [].concat(st.payload)) { const message = fieldError(table, row); if (message) return { data: null, error: { message } }; }
+      }
       if (st.op === 'insert') {
         const add = [].concat(st.payload).map((p) => ({ id: id(), user_id: uid, created_at: now(), updated_at: now(), sort: 0, ...(DEFAULTS[table] ? DEFAULTS[table]() : {}), ...p }));
         if (table === 'tasks') { for (const r of add) { const err = treeGuard(r); if (err) return { data: null, error: { message: err } }; } }
@@ -785,6 +910,7 @@
       // Database functions the app calls.
       async rpc(name, args) {
         touch();
+        if (name === 'revitalize_card' || name === 'revitalize_undo') return revitalize(args, name === 'revitalize_undo');
         // Day buckets: what belongs to one day lives on that day's row (daily_reviews.buckets), changed one
         // piece at a time so two devices never overwrite each other. Mirrors of the bucket_* functions (migration 20261118000001).
         if (/^bucket_(tick|skip|place|minutes|timer|record|carry|uncarry)$/.test(name)) {

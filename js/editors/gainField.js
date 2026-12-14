@@ -14,7 +14,7 @@ export function gainFieldHtml(t, kind = 'task') {
   return `<div class="gain-field">
     <label><span class="gain-label"><span aria-hidden="true">✦</span> ${kind === 'task' ? 'If I do this, I gain…' : 'What do I gain?'}</span>
       <textarea name="${kind === 'task' ? 'gain' : 'purpose'}" rows="1" maxlength="500" placeholder="${PLACEHOLDER[kind]}">${esc(text)}</textarea></label>
-    ${suggested ? '<p class="gain-sug" data-gain-sug><span class="chip sug">Claude suggested</span> <button type="button" class="link-btn" data-gain-keep>Keep</button> <span class="hint">or edit it</span></p>' : ''}
+    ${suggested ? '<p class="gain-sug" data-gain-sug><span class="chip sug" role="img" aria-label="Assistant suggestion" title="Assistant suggestion">✦</span> <button type="button" class="link-btn" data-gain-keep>Keep</button> <span class="hint">or edit it</span></p>' : ''}
     ${inherited ? `<p class="hint gain-inherit">Project’s gain: <span class="gain-text">${esc(inherited.text)}</span></p>` : ''}
     ${kind === 'task' ? `<details class="gain-cost" ${t.gain_cost ? 'open' : ''}><summary>…and if I don’t?</summary>
       <textarea name="gain_cost" rows="1" maxlength="500" placeholder="The crew sits idle a week">${esc(t.gain_cost || '')}</textarea></details>` : `<details class="gain-cost" ${t.build_cost ? 'open' : ''}><summary>…and what does it cost to build?</summary>

@@ -1,6 +1,10 @@
 // Settings for agents: what the app's Settings page, Customize sidebar and the mind sweep's own
 // prompts keep in user_settings. API tokens and approved senders are not here: they stay app-only.
 import { TRIGGERS } from '../../js/weekly.js';
+import { FIELD_DEFAULTS, FIELD_LEVELS, normalizeFieldPreferences } from '../../js/field-policy.js';
+
+const fields = Object.keys(FIELD_DEFAULTS);
+const levels = Object.keys(FIELD_LEVELS);
 
 // As js/sidebar.js (GROUPS, FIXED): the views in each sidebar group, and the two that can't be hidden.
 const SIDEBAR = {
@@ -31,6 +35,7 @@ export function settingsTools() {
   };
   const shape = (s, tagName, placeName) => ({
     time_zone: s.timezone || undefined,
+    field_preferences: normalizeFieldPreferences(s.field_preferences),
     due_time: hhmm(s.due_minutes ?? 1020), planned_time: hhmm(s.planned_minutes ?? 540), defer_time: hhmm(s.defer_minutes ?? 0),
     today_tag: tagName || null, distance_from: placeName || null,
     review_day: DAYS[s.review_day ?? 5], review_time: hhmm(s.review_minutes ?? 900), review_notify: s.review_notify ?? true,
@@ -50,6 +55,10 @@ Sidebar views: ${Object.entries(SIDEBAR).map(([g, v]) => `${g}: ${v.join(', ')}`
 The time zone follows their device. API tokens, approved email senders and each device's notifications are set in the app.`,
     inputSchema: { type: 'object', properties: {
       action: { type: 'string', enum: ['get', 'set', 'sidebar', 'sweep_prompt'], default: 'get' },
+      field_preferences: {
+        type: ['object', 'null'], description: 'set: change just the listed field priorities. Essential highlights a gap, helpful offers a relevant suggestion, unnecessary suppresses unsolicited prompts. Pass null to restore all defaults. Leaves card data unchanged.',
+        properties: Object.fromEntries(fields.map((key) => [key, { type: 'string', enum: levels }])), additionalProperties: false,
+      },
       due_time: { type: 'string' }, planned_time: { type: 'string' }, defer_time: { type: 'string' },
       today_tag: { type: ['string', 'null'], description: 'Tag name or id' }, distance_from: { type: ['string', 'null'], description: 'Saved place name or id' },
       review_day: { type: 'string', enum: DAYS }, review_time: { type: 'string' }, review_notify: { type: 'boolean' },
@@ -57,10 +66,10 @@ The time zone follows their device. API tokens, approved email senders and each 
       waiting_followup_days: { type: 'integer' }, matrix_urgent_days: { type: 'integer' },
       todo_folder: { type: ['string', 'null'] }, folder_shortcut: { type: ['string', 'null'] },
       hide: { type: ['array', 'string'], items: { type: 'string' }, description: 'sidebar: views to hide; sweep_prompt: the text of the prompt to hide' },
-      show: { type: 'array', items: { type: 'string' }, description: 'sidebar: views to show again' },
+      show: { type: ['array', 'string'], items: { type: 'string' }, description: 'sidebar: views to show again. sweep_prompt: text of the hidden prompt to restore.' },
       order: { type: 'object', description: 'sidebar: {group: [views, first to last]}' }, reset: { type: 'boolean', description: 'sidebar: back to the default' },
       add: { type: 'object', properties: { group: { type: 'string', enum: ['Work', 'Personal'] }, prompt: { type: 'string' } } },
-      remove: { type: 'string' }, show: { type: 'string', description: 'sweep_prompt: a hidden built-in prompt\'s text, back in the sweep' }, restore_hidden: { type: 'boolean' },
+      remove: { type: 'string' }, restore_hidden: { type: 'boolean' },
     } },
     async run(api, a) {
       const action = a.action || 'get';
@@ -83,6 +92,14 @@ The time zone follows their device. API tokens, approved email senders and each 
 
       if (action === 'set') {
         const body = {};
+        if (a.field_preferences !== undefined) {
+          const prefs = a.field_preferences;
+          if (prefs !== null && (typeof prefs !== 'object' || Array.isArray(prefs) || !Object.keys(prefs).length)) throw new Error('Pass field_preferences as a map of field names to priorities, or null to restore defaults.');
+          for (const [key, level] of Object.entries(prefs || {})) {
+            if (!fields.includes(key) || !levels.includes(level)) throw new Error(`Invalid field_preferences entry for ${key}. Fields: ${fields.join(', ')}. Priorities: ${levels.join(', ')}.`);
+          }
+          body.field_preferences = prefs === null ? {} : { ...cur.field_preferences, ...prefs };
+        }
         Object.entries(TIMES).forEach(([k, col]) => { if (a[k] !== undefined) body[col] = minutes(a[k], k); });
         FLAGS.forEach((k) => { if (a[k] !== undefined) { if (typeof a[k] !== 'boolean') throw new Error(`${k} is true or false`); body[k] = a[k]; } });
         Object.entries(RANGES).forEach(([k, [lo, hi]]) => { if (a[k] !== undefined) { const n = Number(a[k]); if (!Number.isInteger(n) || n < lo || n > hi) throw new Error(`${k} is a whole number from ${lo} to ${hi}`); body[k] = n; } });

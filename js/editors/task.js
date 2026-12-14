@@ -1,6 +1,8 @@
 // Task editor: one form builder used by the pop-up sheet (phones, new items) and by the
 // desktop inspector panel (edits in place, saving as you go). Plus quick entry.
 import { sb, db, app, $, esc, byId, run, syncRow, toast, openSheet, isOpen, taskSort, tagsFor, onHoldTagFor, tagLabel, sortedTags } from '../state.js';
+import { FIELD_LABELS } from '../field-policy.js';
+import { preferenceButton, openFieldPreferences, taskFields, fieldBadge, fieldPreferences } from '../field-preferences.js';
 import { parseCapture, dayLabel } from '../capture-grammar.js';
 import { openSearch } from '../select-search.js';
 import { atDefaultTime } from '../dates.js';
@@ -56,6 +58,7 @@ function taskFieldsHtml(t, task, { inspector = false } = {}) {
       <label class="flag-pill" title="Flag"><input type="checkbox" name="flagged" ${t.flagged ? 'checked' : ''}><span aria-hidden="true">⚑</span><span class="sr-only">Flagged</span></label>
     </div>
     <button type="button" class="link-btn title-more" data-title-expand hidden>⤢ Expand</button>
+    ${!task || isOpen(t) ? '<div class="fp-editor-head">' + preferenceButton('data-fp') + '</div>' : ''}
     ${gainFieldHtml(t)}
     ${task && isOpen(task) && onHoldTagFor(task) ? `<p class="hold-note">⏸ Not available: tag <a href="#tag/${onHoldTagFor(task).id}">“${esc(tagLabel(onHoldTagFor(task)))}”</a> is on hold.</p>` : ''}
     ${task ? `<div class="ct-log" data-contact-log="${task.id}" ${contactLogHtml(task) ? '' : 'hidden'}>${contactLogHtml(task)}</div>` : ''}
@@ -101,7 +104,7 @@ function taskFieldsHtml(t, task, { inspector = false } = {}) {
 
 const secondaryButtons = (task) => `
   ${task && isOpen(task) ? '<button type="button" class="btn danger" data-drop>Drop</button><button type="button" class="btn" data-tickle-task title="Out of sight until a day, then back in the Inbox">Tickle…</button>' : ''}
-  ${task ? '<button type="button" class="btn" data-ask-claude title="Copy a prompt about this card for Claude: where you are, the card, and what you want">Ask Claude…</button>' : ''}
+  ${task ? '<button type="button" class="btn" data-ask-claude title="Copy a prompt about this card for an assistant">Ask assistant…</button>' : ''}
   ${task && isOpen(task) && !task.reading_state ? '<button type="button" class="btn" data-to-reading title="Something to read, watch or listen to: onto Reading &amp; watching (up next)">→ Reading &amp; watching</button>' : ''}
 `;
 
@@ -189,12 +192,90 @@ function openTitleSheet(form, task) {
   big.setSelectionRange(big.value.length, big.value.length);
 }
 
+// Hints sit beside the existing inputs. Refresh only these controls so a preference change
+// never recreates an editor, loses its text selection or triggers an inspector save.
+function wireFieldHints(form, task, selectedTags, onChange) {
+  if (!form.querySelector('[data-fp]')) return () => ({});
+  const skips = new Set(task.field_skips || []);
+  let touched = false;
+  const el = form.elements;
+  const slots = {};
+  const anchors = {
+    gain: '.gain-field', notes: '.notes-field', steps: '.steps-field',
+    project: '.prop-inline:has([name=project_id])', tags: '[data-prop=tags]',
+    duration: '[data-prop=estimate]', planned: '[data-prop=planned_at]', due: '[data-prop=due_at]',
+    person: '[data-prop=waiting]', follow: '[data-prop=waiting]',
+  };
+  for (const [key, selector] of Object.entries(anchors)) {
+    const slot = document.createElement('div');
+    slot.className = 'fp-editor-hint';
+    slot.hidden = true;
+    form.querySelector(selector).after(slot);
+    slots[key] = slot;
+  }
+  const gainPlaceholder = el.gain.placeholder;
+  const stepTip = form.querySelector('.steps-field:has([data-breakdown]):not(:has(.steps-mini)) > p.hint');
+  const check = taskFields();
+  function draw() {
+    const prefs = fieldPreferences();
+    const gaps = check({ ...task, field_skips: [], title: el.title.value, gain: el.gain.value,
+      notes: el.notes.value, project_id: el.project_id.value, estimate_minutes: Number(el.estimate_minutes.value),
+      planned_at: el.planned_at.value, due_at: el.due_at.value, waiting_on: el.waiting_on.value,
+      follow_up_at: el.waiting_on.value && el.follow_up_at.value,
+    }, prefs, selectedTags());
+    el.gain.placeholder = prefs.gain === 'unnecessary' || skips.has('gain') ? '' : gainPlaceholder;
+    if (stepTip) stepTip.hidden = prefs.steps === 'unnecessary' || skips.has('steps');
+    for (const [key, slot] of Object.entries(slots)) {
+      const gap = gaps.find(g => g.key === key);
+      const skipped = skips.has(key);
+      const label = FIELD_LABELS[key];
+      const html = skipped
+        ? `<button type="button" class="link-btn" data-skip-field="${key}">Restore ${label} on this card</button>`
+        : gap ? `${fieldBadge(gap, 'data-fp', key === 'follow')}
+          <button type="button" class="link-btn" data-skip-field="${key}" aria-label="Skip ${label} on this card">Skip on this card</button>` : '';
+      if (slot.rendered !== html) {
+        slot.rendered = html;
+        slot.innerHTML = html;
+        slot.hidden = !html;
+      }
+    }
+  }
+  form.addEventListener('click', e => {
+    const pref = e.target.closest('[data-fp]');
+    const key = e.target.closest('[data-skip-field]')?.dataset.skipField;
+    if (pref) {
+      openFieldPreferences(pref.dataset.key, () => {
+        if (!pref.isConnected) form.querySelector('[data-fp]').focus({ preventScroll: true });
+      }, pref);
+    } else if (key) {
+      if (skips.has(key)) skips.delete(key); else skips.add(key);
+      touched = true;
+      draw();
+      slots[key].querySelector('button')?.focus({ preventScroll: true });
+      onChange?.();
+    }
+  });
+  form.addEventListener('input', draw);
+  form.addEventListener('change', draw);
+  form.refreshFieldHints = draw;
+  draw();
+  return () => touched ? { field_skips: [...skips] } : {};
+}
+
+document.addEventListener('fieldpreferenceschange', () => {
+  document.querySelectorAll('#inspector form, dialog[open] #editor').forEach(form => form.refreshFieldHints?.());
+});
+
 // Wire behaviour shared by sheet and panel; returns collect() → { fields, tagIds } or null.
 function wireTaskForm(form, t, task, onTagsChange, stepsOpts = {}) {
   wireQuickButtons(form);
   wireTitleField(form, task);
   wireProps(form);
-  const selectedTags = wireTagPicker(form, task ? tagsFor(task.id).map((x) => x.id) : [], onTagsChange);
+  const selectedTags = wireTagPicker(form, task ? tagsFor(task.id).map((x) => x.id) : [], () => {
+    form.refreshFieldHints?.();
+    onTagsChange?.();
+  });
+  const collectSkips = wireFieldHints(form, t, selectedTags, onTagsChange);
 
   const collectSteps = wireStepsFields(form, t, task, { onChange: onTagsChange, ...stepsOpts });
   const collectWaits = wireWaitsField(form, task, onTagsChange);
@@ -246,6 +327,7 @@ function wireTaskForm(form, t, task, onTagsChange, stepsOpts = {}) {
       title: oneLine(f.get('title')).trim(),
       notes: f.get('notes'),
       ...collectGain(),
+      ...collectSkips(),
       project_id: form.elements.project_id.value || null, // read directly: it's disabled while it's a step
       ...collectSteps(),
       ...collectWaits(),

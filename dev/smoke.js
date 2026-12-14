@@ -7,7 +7,13 @@ const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 // Lower-cased so CSS text-transform (uppercase section titles) doesn't matter; compare with lower-case needles.
 const text = (s = '#view') => ($(s) ? $(s).innerText.replace(/\s+/g, ' ').toLowerCase() : '');
 const has = (s, ...needles) => { const t = text(s); return needles.every((n) => t.includes(n.toLowerCase())); };
-const go = async (hash) => { location.hash = hash; await wait(120); };
+const go = async (hash, { classic = true } = {}) => {
+  location.hash = hash; await wait(120);
+  // Existing one-press decision suites exercise Classic. The Revitalize suite uses the default view.
+  if (classic && hash === '#clarify' && $('[data-rv-card]')) {
+    $('[data-clarify="classic"]').click(); await wait(60);
+  }
+};
 const T = () => window.__mock.tables;
 // Answer the app's one-line question sheet (ask() in js/state.js); null presses Cancel.
 const answer = async (value) => {
@@ -31,7 +37,7 @@ async function reload() {
   const insp = await import('/js/state.js'); insp.app.selected = null;
   try { localStorage.removeItem('todo.filter'); localStorage.removeItem('todo.collapsed'); } catch { /* ignore */ }
   const { app } = await import('/js/state.js');
-  app.review = null; app.reviewStats = null; app.here = null; app.locationState = null; app.clarify = null; app.refQuery = ''; app.sweep = null; app.weeklyJust = null; app.now = null; app.hzStats = null; app.plan = null;
+  app.review = null; app.reviewStats = null; app.here = null; app.locationState = null; app.clarify = null; app.revitalizeDirty = false; app.refQuery = ''; app.sweep = null; app.weeklyJust = null; app.now = null; app.hzStats = null; app.plan = null;
   try { localStorage.removeItem('todo.now'); } catch { /* ignore */ }
   window.__openLink = (url) => { window.__opened = url; };
   window.__noMaps = true; // never call Google from tests
@@ -54,7 +60,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -2668,7 +2674,7 @@ async function inboxSuggestions(check) {
   await put('t13', { decision: 'next_action', project_id: 'p1', project_name: 'Click Plumbing', tag_ids: ['g2'], tag_labels: ['Phone'], note: 'A call for the job', by: 'agent', at: new Date().toISOString() });
   await go('#clarify'); await wait(150);
   check('an item with a suggestion comes first', has('.cl-item', 'build a 2m telescope'), text('.cl-item'));
-  check('the suggestion shows in words, with the note and a Submit', has('[data-cl-claude]', 'claude suggests', 'next action', 'in click plumbing', '@phone', 'a call for the job') && !!$('[data-cl-claude] .cl-sug'), text('[data-cl-claude]'));
+  check('the suggestion shows in words, with the note and a Submit', has('[data-cl-claude]', 'assistant suggests', 'next action', 'in click plumbing', '@phone', 'a call for the job') && !!$('[data-cl-claude] .cl-sug'), text('[data-cl-claude]'));
   check('the count line says how many have one, and offers the prompt', has('.cl-draft', '1 of 2 has a suggestion', 'copy a prompt'), text('.cl-draft'));
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(300);
   const t13 = byId(db.tasks, 't13');
@@ -2940,7 +2946,7 @@ async function gains(check) {
   T().tasks.push({ ...T().tasks[0], id: 'tgI', title: 'Grease the trailer hitch', project_id: 'pgF', parent_id: null, in_inbox: false, gain: '', gain_by: null, completed_at: null, dropped_at: null, sort: 9, created_at: now, updated_at: now });
   T().tasks.push({ ...T().tasks[0], id: 'tgS', title: 'Order ratchet straps', project_id: 'pgF', parent_id: null, in_inbox: false, gain: 'Loads stay put on the highway', gain_by: 'agent', completed_at: null, dropped_at: null, sort: 10, created_at: now, updated_at: now });
   await loadAll(); await go('#inbox'); await go('#project/pgF');
-  check('Claude’s suggestion is marked in the row', has(`[data-task="tgS"]`, 'claude suggested'));
+  check('Claude’s suggestion is marked in the row', !!$('[data-task="tgS"] [aria-label="Assistant suggestion"]'));
   $('[data-task="tgI"] .row-title').click(); await wait(150);
   check('no gain of its own: shows the project’s', has('#sheet .gain-inherit', 'trailers and trucks ready'));
   $('#sheet [data-cancel]').click(); await wait(50);
@@ -4631,7 +4637,7 @@ async function clarifyTwoCol(check) {
   keyS('z'); await until(() => first.in_inbox);
   check('…and Undo puts it back', first.in_inbox && !first.project_id && has('.cl-sub', '1 of'));
   // The app's own suggestion says whose it is: the line above it speaks of Claude's.
-  check('the suggestion says it is the app’s, from similar items', has('.cl-left [data-cl-own]', 'the app suggests', 'similar items') && has('.cl-draft', 'no suggestions from claude yet'), text('.cl-left [data-cl-own]'));
+  check('the suggestion says it is the app’s, from similar items', has('.cl-left [data-cl-own]', 'the app suggests', 'similar items') && has('.cl-draft', 'no suggestions from your assistant yet'), text('.cl-left [data-cl-own]'));
   // The title is edited where it stands: a click turns it into a field of the same size, in the same place.
   const { db, byId } = await import('/js/state.js');
   const card = () => byId(db.tasks, 't12');
@@ -4689,10 +4695,10 @@ async function clarifyTwoCol(check) {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (x) => { clipped = x; } } });
   check('the Ask Claude button shows its key, c, like the suggestion shows ⏎', $('#view [data-clarify="ask"] kbd') && $('#view [data-clarify="ask"] kbd').textContent === 'c');
   $('#view [data-clarify="ask"]').click(); await until(() => clipped);
-  check('the button copies at once, as c does', clipped.includes('“Frog Pond EIN”') && has('#toast', 'copied for claude') && !$('#sheet2').open);
+  check('the button copies at once, as c does', clipped.includes('“Frog Pond EIN”') && has('#toast', 'prompt copied') && !$('#sheet2').open);
   clipped = '';
   keyS('c'); await until(() => clipped);
-  check('c copies the item for Claude, the ask left for me', clipped.includes('“Frog Pond EIN”') && clipped.includes('Where I am: clarifying my Inbox.') && /What I want:\n\nIf you have/.test(clipped) && has('#toast', 'copied for claude') && !$('#sheet2').open, clipped.slice(0, 160));
+  check('c copies the item for Claude, the ask left for me', clipped.includes('“Frog Pond EIN”') && clipped.includes('Where I am: clarifying my Inbox.') && /What I want:\n\nIf you have/.test(clipped) && has('#toast', 'prompt copied') && !$('#sheet2').open, clipped.slice(0, 160));
   if (hadClip) Object.defineProperty(navigator, 'clipboard', hadClip); else delete navigator.clipboard;
   T().tasks.splice(T().tasks.findIndex((t) => t.id === 'tSim'), 1); T().task_tags.splice(T().task_tags.findIndex((x) => x.id === 'ttSim'), 1); await loadAll(); // leave the library as it was
   app.clarify = null; await go('#inbox');
@@ -4847,20 +4853,20 @@ async function askClaude(check) {
   check('"just the card" leaves the ask blank for me to write', /What I want:\n\nIf you have/.test(A.askPrompt(t.tasks.find((x) => x.id === 'tAsk'), 'card')));
   app.selected = { type: 'task', id: 'tAsk' };
   keyS('C', { shiftKey: true }); await wait(80);
-  check('C on a selected item opens the Ask Claude sheet with the usual asks', $('#sheet2').open && has('#sheet2', 'ask claude about “get the lot wired before framing”', 'clarify it with me', 'break it into steps', 'draft the message', 'think it through', 'just the card'), text('#sheet2'));
+  check('C on a selected item opens the Ask Claude sheet with the usual asks', $('#sheet2').open && has('#sheet2', 'ask about “get the lot wired before framing”', 'clarify it with me', 'break it into steps', 'draft the message', 'think it through', 'just the card'), text('#sheet2'));
   $('#sheet2 [data-ask="draft"]').click(); await wait(80);
-  check('a choice copies the prompt with that ask, says so, and closes', clipped.includes('What I want: Draft the email or message this needs') && has('#toast', 'copied for claude') && !$('#sheet2').open, clipped.slice(-200));
+  check('a choice copies the prompt with that ask, says so, and closes', clipped.includes('What I want: Draft the email or message this needs') && has('#toast', 'prompt copied') && !$('#sheet2').open, clipped.slice(-200));
   app.selected = null; app.openTask('tAsk'); await wait(120); // the panel on a wide screen, the editor on a phone
   check('the card’s panel (or editor) has the button', !!$('#inspector [data-ask-claude], #sheet [data-ask-claude]'), `${$('#inspector').hidden} ${$('#sheet').open}`);
   $('#inspector [data-ask-claude], #sheet [data-ask-claude]').click(); await wait(80);
-  check('…which opens the same sheet', $('#sheet2').open && has('#sheet2', 'ask claude about'));
+  check('…which opens the same sheet', $('#sheet2').open && has('#sheet2', 'ask about'));
   $('#sheet2 [data-cancel]').click(); await wait(40);
   if ($('#sheet').open) { $('#sheet').close(); await wait(30); }
   await go('#clarify'); await wait(80);
   check('the Clarify screen offers it on the item', !!$('#view [data-clarify="ask"]'));
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); app.selected = null; // as after a click on the page
   keyS('C', { shiftKey: true }); await wait(80);
-  check('C there asks about the item being clarified, and says so', $('#sheet2').open && has('#sheet2', 'ask claude about'), text('#sheet2'));
+  check('C there asks about the item being clarified, and says so', $('#sheet2').open && has('#sheet2', 'ask about'), text('#sheet2'));
   $('#sheet2 [data-ask="clarify"]').click(); await wait(80);
   check('…with where I am: clarifying', clipped.includes('Where I am: clarifying my Inbox.') && clipped.includes('What I want: Is it a next action, a project, someday, reference, or something to hand off?'), clipped.slice(0, 200));
   if (hadClip) Object.defineProperty(navigator, 'clipboard', hadClip); else delete navigator.clipboard;
@@ -7030,4 +7036,63 @@ async function history(check) {
   await wait(700);
   check('when the queued test is sent, the result replaces the countdown, in plain words with the raw reason under Why?', has('[data-test-status]', 'iphone: refused', 'why?') && $('[data-test-status] .why code').textContent.includes('403 BadJwtToken'), text('[data-test-status]'));
   window.__pushTest = undefined; window.__pollMs = undefined;
+}
+
+// Walk the same default Inbox surface used by a person reviewing an agent draft.
+async function revitalize(check) {
+  const { app, db, sb, run, syncRow, byId } = await import('/js/state.js');
+  const card = byId(db.tasks, 't13');
+  const original = card.title, prefs = app.settings.field_preferences;
+  app.settings.field_preferences = { project:'helpful', tags:'helpful' };
+  const suggestion = { decision:'next_action', project_id:'p1', tag_ids:['g2'], by:'agent', at:new Date().toISOString(),
+    revision:{ title:'Prepare the telescope', gain:'See the planets', steps:[
+      { title:'Order the lens', estimate_minutes:15 }, { title:'Fit the lens', after:[0] }
+    ] } };
+  const [row] = await run(sb.from('tasks').update({ suggestion }).eq('id', card.id).select());
+  syncRow('tasks', card, row);
+  const rv = (cmd, k) => $(`[data-rv="${cmd}"]${k ? '[data-key="' + k + '"]' : ''}`);
+  const click = async (cmd, k) => {
+    const el = rv(cmd,k);
+    if (!el) throw Error('Missing ' + cmd + ' ' + (k || '') + ' ' + text('[data-rv-card]').slice(-140));
+    el.click(); await wait(80);
+  };
+  const steps = () => db.tasks.filter(t => t.parent_id === card.id && !t.dropped_at);
+  try {
+    await go('#clarify', {classic:false});
+    check('Revitalize opens first and the classic Submit shortcut cannot bypass revision review',
+      !!$('[data-rv-card="t13"]') && !$('.cl-sug') && !!rv('use','gain'));
+    check('one Gain row and separate Essential and Helpful shortcuts',
+      $$('[data-rv-field="gain"]').length===1 && rv('preferences','gain')?.classList.contains('fp-helpful') && rv('preferences','steps')?.classList.contains('fp-essential'));
+    await click('edit','steps');
+    await click('first');
+    await click('preferences','gain');
+    check('Gain preferences open in place', !!$('.fp-dialog[open] [data-pref-row="gain"].fp-target'));
+    $('.fp-dialog [data-close]').click(); await wait(80);
+    check('closing keeps the partial step selection', $$('[data-part="chosen"]:checked').length===1);
+    await click('stage','steps');
+    await click('useAll');
+    await click('review');
+    check('review leaves the stored card and dependencies untouched', card.title===original && !steps().length && !!rv('apply'));
+    await click('apply');
+    check('Apply only saves the selected starter and keeps the card open in Inbox',
+      card.in_inbox && card.gain==='See the planets' && steps().length===1 && steps()[0].estimate_minutes===15 && !card.completed_at);
+    $('[data-clarify="undo"]').click(); await wait(150);
+    check('Undo restores the proposal and the staged starter',card.title===original && !steps().length && !!card.suggestion && !!rv('revert','steps'));
+    await click('revert','steps');
+    await click('useAll');
+    await click('review');
+    await click('file');
+    const children = steps();
+    check('File & next keeps both steps, their order, the tag and an open parent', !card.in_inbox && !card.completed_at &&
+      card.project_id==='p1' && db.taskTags.some(x=>x.task_id===card.id && x.tag_id==='g2') && children.length===2 &&
+      db.taskWaits.some(x=>x.task_id===children[1].id && x.waits_for===children[0].id) && !card.complete_with_last);
+    check('filing advances the queue and leaves View result available', !!$('.rv-tools [data-task="t13"]') && !$('[data-rv-card="t13"]'));
+    $('[data-clarify="undo"]').click(); await wait(150);
+    check('Undo after advancing restores the Inbox without orphaned links',
+      card.in_inbox && card.title===original && !steps().length && !db.taskWaits.some(x=>children.some(t=>x.task_id===t.id)));
+  } finally {
+    $('.fp-dialog')?.close();
+    app.settings.field_preferences=prefs;
+    app.revitalizeDirty=false;
+  }
 }

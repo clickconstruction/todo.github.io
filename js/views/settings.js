@@ -1,4 +1,5 @@
 // Settings: agent access tokens (MCP), email-capture senders, account.
+import { openFieldPreferences } from '../field-preferences.js';
 import { saveSettings, DEFAULT_SETTINGS, minutesToInput, inputToMinutes } from '../prefs.js';
 import { keyboardHtml, shortcutListHtml } from '../shortcuts.js';
 import { localTz } from '../repeat.js';
@@ -67,11 +68,14 @@ export function viewSettings() {
   }).join('');
   return `<div class="view-head"><h1>Settings</h1></div>
     <p class="view-sub">Signed in as ${esc(app.user.email)}</p>
-    <nav class="set-index" aria-label="Settings sections">${[['Sidebar', 'Sidebar'], ['Agents', 'Agent access'], ['Notifications', 'Notifications'], ['Email', 'Email capture'], ['Dates', 'Dates'], ['Reviews', 'Weekly and daily'], ['Calendars', 'Calendars'], ['Keyboard', 'Keyboard'], ['Folders', 'Folders on your Mac'], ['Import', 'Import'], ['App', 'App'], ['Account', 'Account']]
+    <nav class="set-index" aria-label="Settings sections">${[['Sidebar', 'Sidebar'], ['Fields', 'Field preferences'], ['Agents', 'Agent access'], ['Notifications', 'Notifications'], ['Email', 'Email capture'], ['Dates', 'Dates'], ['Reviews', 'Weekly and daily'], ['Calendars', 'Calendars'], ['Keyboard', 'Keyboard'], ['Folders', 'Folders on your Mac'], ['Import', 'Import'], ['App', 'App'], ['Account', 'Account']]
       .map(([l, h]) => `<button type="button" class="chip" data-scroll-to="${h}">${l}</button>`).join('')}</nav>
     <h2 class="section-title">Sidebar</h2>
     <p class="view-sub" style="margin-bottom:8px">Hide views you don’t use, order each group, and pin perspectives to Do.</p>
     <button class="btn" data-act="customize-sidebar">Customize sidebar</button>
+    <h2 class="section-title">Field preferences</h2>
+    <p class="view-sub" style="margin-bottom:8px">Choose which missing fields to flag in Process Inbox, Six and <a href="#full">Full Review</a>.</p>
+    <button type="button" class="btn" data-setting-fields aria-haspopup="dialog">Field preferences</button>
     <h2 class="section-title">Agent access (MCP)</h2>
     <p class="view-sub">Tokens let AI agents like Claude read and update your todos through <code>${MCP_URL}</code>. Agent tokens have full access to your account; location keys (from Nearby → Alerts) can only trigger alerts. Revoke any you no longer use. A token stays in the browser it was made in, so if a connection drops you can copy it again here; anywhere else, make a new one.</p>
     <div class="set-token-acts"><button class="btn primary" data-act="new-token">Create token</button>
@@ -382,6 +386,8 @@ function keyboardSection() {
 }
 
 document.addEventListener('click', async (e) => {
+  const fields = e.target.closest?.('[data-setting-fields]');
+  if (fields) { openFieldPreferences(null, undefined, fields); return; }
   const cp = e.target.closest && e.target.closest('[data-copy-folder-script]');
   if (cp) { try { await navigator.clipboard.writeText(FOLDER_SCRIPT); toast('Script copied'); } catch { toast('Select the script and copy it'); } return; }
   const dd = e.target.closest && e.target.closest('[data-setting-daily-days]');

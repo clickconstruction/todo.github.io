@@ -36,10 +36,11 @@ const typing = () => {
   if (['checkbox', 'radio', 'button', 'submit'].includes(el.type)) return false;
   return el.tagName === 'SELECT' || el.value !== '';
 };
-const sheetOpen = () => ['#sheet', '#sheet2', '#learning'].some((s) => { const d = $(s); return d && d.open; });
+const sheetOpen = () => ['#sheet', '#sheet2', '#learning', '.fp-dialog', '.rv-info'].some((s) => { const d = $(s); return d && d.open; });
 const panelDirty = () => { const st = $('#inspector .save-state'); return !!st && /Editing|Saving/.test(st.textContent); };
 function inMemoryWork() {
   const h = location.hash;
+  if (app.revitalizeDirty) return 'clarify';
   if (h.startsWith('#clarify') && app.clarify && app.clarify.history && app.clarify.history.length) return 'clarify';
   if (/^#settle\/[^/]+\/cards\//.test(h) && app.settleUi && app.settleUi.cardUndo && app.settleUi.cardUndo.length) return 'settle';
   if (U.importBusy && U.importBusy()) return 'import';

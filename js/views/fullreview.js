@@ -6,6 +6,8 @@
 // running, Claude keeps a suggestion waiting on each of the next cards, so a card has one when you reach it.
 // The card's rows (title, Gain, Project, When, Tags, Notes) edit in place: click one and it becomes that
 // field's own editor, Save writes just that field, Esc puts it back.
+import { FIELD_LABELS } from '../field-policy.js';
+import { fieldBadge, openFieldPreferences, preferenceButton, taskFields } from '../field-preferences.js';
 import { describeDaily, isDaily, isWeekly, isMonthly, isQuarterly, isYearly, summary as dailySummary, dailyPreview } from '../dailies.js';
 import { describe } from '../repeat.js';
 import { taskLink, linkHost, linkify, titleHtml } from '../rows.js';
@@ -13,7 +15,7 @@ import { firstUrl } from '../slipbox.js';
 import { treeChangeHtml, treeWithout } from './tree.js';
 import { db, app, sb, run, esc, byId, toast, syncRow, tagsFor, tagLabel, isOpen, openSheet, $ } from '../state.js';
 import { loadAll, refreshTasks, saveTask } from '../data.js';
-import { fmtDate, fromDateInput, HOURS } from '../dates.js';
+import { fmtDate, fromDateInput, toDateInput, HOURS } from '../dates.js';
 import { dateField, wireQuickButtons } from '../components.js';
 import { tagPickerHtml, wireTagPicker } from '../editors/tagPicker.js';
 import { gainFieldHtml, wireGainField } from '../editors/gainField.js';
@@ -93,6 +95,7 @@ async function loadSession(id, { draw = true } = {}) {
       items.push(...rows);
       if (rows.length < PAGE) break;
     }
+    if (f.id !== id) { f.fieldFilter = null; f.fieldLimit = 30; }
     Object.assign(f, { id, session: session || null, items, byId: new Map(items.map((x) => [x.id, x])) });
     listen(id);
   } finally { f.loading = false; }
@@ -221,7 +224,7 @@ addEventListener('pointerup', pressEnd, true);
 addEventListener('pointercancel', pressEnd, true);
 addEventListener('blur', pressEnd); // the mouse let go outside the window
 function redraw() {
-  if (editing()) return; // a row open for editing holds its text until Save or Esc
+  if (editing() || $('.fp-dialog[open]')) return; // a row open for editing holds its text until Save or Esc
   if (press.held || F().busy) { press.waiting = true; return; }
   const el = document.activeElement || {};
   const sheet = el.closest && el.closest('dialog');
@@ -454,6 +457,61 @@ function stepsRow(t, row) {
     <div class="step-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${done + open.length}" aria-valuenow="${done}" aria-label="${done} of ${done + open.length} steps done"><i style="width:${pct}%"></i></div><ol class="fr-steps">${open.slice(0, 12).map((c) => `<li>${esc(c.title)}</li>`).join('')}${open.length > 12 ? `<li class="hint">+ ${n(open.length - 12)} more</li>` : ''}</ol>`);
 }
 
+// Inspect missing fields without changing the review cursor or making a decision. A grouped
+// review item still represents individual cards, each with its own fields and skips.
+function fieldOverview(session) {
+  const f = F();
+  const check = taskFields();
+  const tasks = new Map(db.tasks.filter(isOpen).map(t => [t.id, t]));
+  const ids = session ? new Set(f.items.flatMap(it => it.status !== 'pending' ? [] :
+    it.kind === 'group' ? it.grp?.task_ids || [] : [it.task_id])) : tasks.keys();
+  const needs = [], optional = [];
+  for (const id of ids) {
+    const t = tasks.get(id);
+    if (!t) continue;
+    const gaps = check(t);
+    const required = gaps.filter(g => g.level === 'essential').map(g => FIELD_LABELS[g.key]);
+    const tips = gaps.filter(g => g.level === 'helpful').map(g => FIELD_LABELS[g.key]);
+    if (t.planned_at && t.due_at && toDateInput(t.planned_at) > toDateInput(t.due_at)) required.push('Planned after due');
+    if (required.length) needs.push({ t, labels: required });
+    if (tips.length) optional.push({ t, labels: tips });
+  }
+  const filter = f.fieldFilter;
+  const found = filter === 'needs' ? needs : optional;
+  const limit = f.fieldLimit || 30;
+  const tab = (key, label, count) => `<button type="button" class="btn small" data-fr="filter-fields" data-filter="${key}" aria-expanded="${filter === key}">${label} · ${n(count)}</button>`;
+  return `<div class="fp-filters">${tab('needs', 'Needs attention', needs.length)}${tab('helpful', 'Helpful', optional.length)}
+    ${preferenceButton('data-fr')}</div>
+    ${filter ? `<div class="fp-results">
+      <p class="hint">${found.length ? (session ? 'Open a pending card to edit it without advancing this review.' : 'Open a card to edit its fields.') : 'No matching cards.'}</p>
+      ${found.slice(0, limit).map(({ t, labels }) => `<button type="button" data-task="${esc(t.id)}"><span>${esc(t.title)}</span><small>${labels.join(' · ')}</small></button>`).join('')}
+      ${found.length > limit ? '<button type="button" class="link-btn" data-fr="more-fields">Show more</button>' : ''}
+    </div>` : ''}`;
+}
+function fieldOverviewHtml(session = false) {
+  return `<div data-field-overview="${session}">${fieldOverview(session)}</div>`;
+}
+function refreshOverview() {
+  const host = $('[data-field-overview]');
+  if (host) host.innerHTML = fieldOverview(host.dataset.fieldOverview === 'true');
+}
+// Keep priority buttons beside their editable row (outside the row's button semantics).
+const nearRow = { gain: 'gain', project: 'project', tags: 'tags', planned: 'dates', due: 'dates', notes: 'notes' };
+function fieldFlags(gaps, row) {
+  return gaps.filter(g => (nearRow[g.key] || 'other') === row)
+    .map(g => fieldBadge(g, 'data-fr', row !== g.key)).join('');
+}
+document.addEventListener('fieldpreferenceschange', () => {
+  refreshOverview();
+  const card = $('[data-review-fields]');
+  const t = card && byId(db.tasks, card.dataset.reviewFields);
+  if (t && isOpen(t)) {
+    const gaps = taskFields()(t);
+    card.querySelectorAll('[data-field-flags]').forEach(node => {
+      node.innerHTML = fieldFlags(gaps, node.dataset.fieldFlags);
+    });
+  }
+});
 function taskCard(it) {
   const t = byId(db.tasks, it.task_id);
   if (!t) return '<div class="fr-card"><p class="hint">This action isn’t loaded (it may be closed).</p></div>';
@@ -462,20 +520,29 @@ function taskCard(it) {
   const tags = tagsFor(t.id).filter((g) => !/^someday/i.test(g.name));
   // A row you can edit in place (a step's project follows its parent, so that one stays as it is).
   const edit = (field) => (field === 'project' && t.parent_id ? '' : ` ${editableAttrs(field)}`);
-  const row = (label, field, html, editable = false) => `<div class="fr-field${editable && edit(field) ? ' fr-editable' : ''}"${editable ? edit(field) : ''}><b>${label}</b><span>${mark(it, field, html)}</span></div>`;
-  return `<div class="fr-card">
+  const gaps = isOpen(t) ? taskFields()(t) : [];
+  const flags = field => `<div class="fp-badges" data-field-flags="${field}">${fieldFlags(gaps, field)}</div>`;
+  const row = (label, field, html, editable = false) => {
+    const display = `<div class="fr-field${editable && edit(field) ? ' fr-editable' : ''}"${editable ? edit(field) : ''}><b>${label}</b><span>${mark(it, field, html)}</span></div>`;
+    return editable ? `<div class="fp-review-row">${display}${flags(field)}</div>` : display;
+  };
+  return `<div class="fr-card" data-review-fields="${t.id}">
     <div class="fr-meta">${why ? `<span class="chip fr-why">★ ${esc(why)}</span>` : ''}<span>${esc(added(t))}</span>${t.in_inbox ? '<span>Inbox</span>' : ''}${isOpen(t) ? '' : '<span class="chip">closed</span>'}</div>
     <h2 class="fr-title"><span class="fr-editable" ${editableAttrs('title')}>${mark(it, 'title', titleHtml(t.title))}</span>${!firstUrl(t.title) && taskLink(t) ? `<a class="fr-link" href="${esc(taskLink(t))}" target="_blank" rel="noopener" title="Open ${esc(linkHost(taskLink(t)))}">↗ ${esc(linkHost(taskLink(t)))}</a>` : ''}</h2>
-    ${row('Gain', 'gain', t.gain ? `<span class="gain-text">${esc(t.gain)}</span>${t.gain_by === 'agent' ? ' <span class="chip sug">Claude suggested</span>' : ''}` : '<span class="hint">not written yet</span>', true)}
+    ${flags('other')}
+    ${row('Gain', 'gain', t.gain ? `<span class="gain-text">${esc(t.gain)}</span>${t.gain_by === 'agent' ? ' <span class="chip sug" role="img" aria-label="Assistant suggestion" title="Assistant suggestion">✦</span>' : ''}` : '<span class="hint">none</span>', true)}
     ${row('Project', 'project', p ? esc(p.name) : '<span class="hint">none</span>', true)}
     ${row('When', 'dates', [t.planned_at && `planned ${esc(fmtDate(t.planned_at))}`, t.due_at && `due ${esc(fmtDate(t.due_at))}`, t.defer_at && `from ${esc(fmtDate(t.defer_at))}`].filter(Boolean).join(' · ') || '<span class="hint">no dates</span>', true)}
     ${row('Tags', 'tags', tags.length ? tags.map((g) => `<span class="chip">${esc(tagLabel(g))}</span>`).join(' ') : '<span class="hint">none</span>', true)}
+    ${t.estimate_minutes ? row('Duration', 'duration', `${n(t.estimate_minutes)} min`) : ''}
+    ${t.waiting_on ? row('Waiting on', 'person', esc(byId(db.people, t.waiting_on)?.name || 'Someone')) : ''}
+    ${t.follow_up_at ? row('Follow up', 'follow', esc(fmtDate(t.follow_up_at))) : ''}
     ${isDaily(t) ? row(isWeekly(t) ? 'Every week' : isMonthly(t) ? 'Every month' : isQuarterly(t) ? 'Every quarter' : isYearly(t) ? 'Every year' : 'Every day', 'daily', `${esc(describeDaily(t.daily))}${dailySummary(t) ? ` <span class="hint">${esc(dailySummary(t))}</span>` : ''}`) : t.repeat_rule ? row('Repeats', 'repeat', esc(describe(t.repeat_rule))) : ''}
     ${t.flagged ? row('Flag', 'flagged', '<span class="chip flagged-chip">⚑ Flagged</span>') : ''}
     ${t.folder_path ? row('Folder', 'folder', `<span class="fr-folder">${esc(shortPath(t.folder_path))}</span>${folderButton(t.folder_path)}`) : ''}
     ${sourceButton(t.source_link) ? row('From', 'source', sourceButton(t.source_link)) : ''}
     ${stepsRow(t, row)}
-    <details class="fr-notes" open><summary>Notes</summary><p class="fr-editable" ${editableAttrs('notes')}>${t.notes ? mark(it, 'notes', linkify(t.notes)) : '<span class="hint">none · click to write some</span>'}</p></details>
+    <div class="fp-review-row"><details class="fr-notes" open><summary>Notes</summary><p class="fr-editable" ${editableAttrs('notes')}>${t.notes ? mark(it, 'notes', linkify(t.notes)) : '<span class="hint">none · click to write some</span>'}</p></details>${flags('notes')}</div>
     ${it.note ? `<p class="fr-claude"><b>Claude:</b> ${esc(it.note)}</p>` : ''}
     ${suggestionBar(it, t)}
     ${decideBtns(it, [['keep', 'Keep'], ['someday', 'Someday'], ['done', 'Done'], ['drop', 'Drop']], 'fr-btns')}
@@ -594,7 +661,7 @@ export function viewFullReview(id) {
   if (!id) { // #full (the sidebar): back into the review you're in the middle of
     const cur = currentReview();
     if (cur) { location.replace(`#full/${cur.id}`); return '<p class="empty">Loading your review…</p>'; }
-    return '<p class="empty">No review in progress. Start a Full Review from Settle in or a project’s ⋯ menu.</p>';
+    return `<div class="fr"><h1>Full Review</h1>${fieldOverviewHtml()}<p class="empty">No review in progress. Start a Full Review from Settle in or a project’s ⋯ menu.</p></div>`;
   }
   if (f.id !== id && !f.loading) { loadSession(id); return '<p class="empty">Loading your review…</p>'; }
   if (!f.session) return f.loading ? '<p class="empty">Loading your review…</p>' : '<p class="empty">That review isn’t here.</p>';
@@ -619,7 +686,7 @@ export function viewFullReview(id) {
       ${aheadBox}
       <span class="fr-copy-group"><button class="btn small fr-copy${seen === 'away' ? ' primary' : ''}" data-fr="invite" title="Copy the prompt that starts or resumes this review with Claude">⧉ Prompt for Claude</button><button class="btn small fr-copy-more${seen === 'away' ? ' primary' : ''}" data-fr="invite-more" aria-label="Other ways to copy the prompt" title="Copy it for a computer that isn’t connected yet: the same prompt with a pairing code that works once and dies in ten minutes">▾</button></span>
       <a class="icon-btn fr-close" href="#${esc((s.scope && s.scope.import_id) ? `settle/${s.scope.import_id}` : s.scope && s.scope.project_id ? `project/${s.scope.project_id}` : 'inbox')}" aria-label="Close" title="Close (Esc)">✕</a></div>
-    <div class="cl-progress"><i style="width:${live.length ? Math.round((done / live.length) * 100) : 0}%"></i></div>${app.libraryLoading ? '<p class="hint fr-loading" role="status">Loading the rest of your library…</p>' : ''}`;
+    <div class="cl-progress"><i style="width:${live.length ? Math.round((done / live.length) * 100) : 0}%"></i></div>${fieldOverviewHtml(true)}${app.libraryLoading ? '<p class="hint fr-loading" role="status">Loading the rest of your library…</p>' : ''}`;
   if (!cur) {
     return `<div class="fr">${head}<button class="fab fr-fab" data-fr="capture" aria-label="Capture an idea (added to this review)">+</button><div class="cl-done"><div class="cl-big">✓</div><h2>All reviewed</h2>
       <p>${n(done)} decided${skipped ? `, ${n(skipped)} skipped` : ''}.</p>
@@ -680,6 +747,22 @@ export async function fullReviewChange(e) {
 export async function fullReviewAction(el, e) {
   const f = F();
   const a = el.dataset.fr;
+  if (a === 'preferences') {
+    openFieldPreferences(el.dataset.key, () => {
+      const target = $(`[data-fr=preferences][data-key="${el.dataset.key}"]`) || $('[data-fr=preferences]');
+      target?.focus({ preventScroll: true });
+    }, el);
+    return;
+  }
+  if (a === 'filter-fields' || a === 'more-fields') {
+    if (a === 'filter-fields') {
+      f.fieldFilter = f.fieldFilter === el.dataset.filter ? null : el.dataset.filter;
+      f.fieldLimit = 30;
+    } else f.fieldLimit += 30;
+    refreshOverview();
+    $(`[data-filter="${el.dataset.filter || f.fieldFilter}"]`)?.focus({ preventScroll: true });
+    return;
+  }
   if (e && e.target && e.target.closest && e.target.closest('a[href]')) return; // a link inside a row opens the link, not the editor
   const s = f.session;
   if (a === 'guide-hide' || a === 'guide-show') { app.frGuideOff = a === 'guide-hide'; try { localStorage.setItem('tt.frGuide', a === 'guide-hide' ? 'off' : 'on'); } catch { /* private mode: this screen only */ } app.render(); return; }

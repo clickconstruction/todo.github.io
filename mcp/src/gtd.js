@@ -1,41 +1,93 @@
 // GTD practices for agents: Clarify one Inbox item, People (Waiting For + Agendas), Delegate (drafts a
 // message for the user to send; nothing is sent from here), the Tickler, and Reference. Same rules as
 // the app (js/gtd.js). People and reference items are archived, never deleted.
-import { SUGGESTION_DECISIONS, pendingSuggestion, suggestionLine } from '../../js/inbox-suggestion.js';
+import { SUGGESTION_DECISIONS as DECISIONS, hasRevision, pendingSuggestion, suggestionLine } from '../../js/inbox-suggestion.js';
 const ENERGY = ['low', 'medium', 'high'];
-const DECISIONS = ['next_action', 'done', 'delegate', 'project', 'someday', 'tickler', 'trash', 'reference', 'slipbox', 'reading'];
+const MINUTES = { type: 'integer', minimum: 1, maximum: 10080 };
+const REVISION = {
+  type: 'object', additionalProperties: false, minProperties: 1,
+  description: 'Mode suggest only. Proposed edits for next_action or delegate, pending review in Process Inbox. Include only useful fields. Use next_action for a breakdown.',
+  properties: {
+    title: { type: 'string' }, gain: { type: 'string', maxLength: 500 }, notes: { type: 'string', description: 'Full proposed notes, preserving existing context' },
+    estimate_minutes: MINUTES, due: { type: 'string', description: 'YYYY-MM-DD, hard deadlines only' },
+    steps: { type: 'array', minItems: 1, maxItems: 40, items: {
+      type: 'object', additionalProperties: false, required: ['title'], properties: {
+        title: { type: 'string' }, estimate_minutes: MINUTES,
+        after: { type: 'array', uniqueItems: true, items: { type: 'integer', minimum: 0 }, description: 'Zero-based indices of earlier new steps this step must wait for.' },
+      },
+    } },
+  },
+};
+const ymd = (v, what) => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || !Number.isFinite(Date.parse(v)) || new Date(v).toISOString().slice(0, 10) !== v) throw new Error(`${what} must be YYYY-MM-DD`);
+  return v;
+};
+// Validate again on Submit. A pending suggestion is data, never an arbitrary patch for the RPC.
+function revisionOf(input, decision) {
+  if (!['next_action', 'delegate'].includes(decision)) throw new Error('revision requires next_action or delegate.');
+  const check = (obj, props, label) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !Object.keys(obj).length || Object.keys(obj).some((key) => !Object.hasOwn(props, key))) throw new Error(`${label} needs one or more of ${Object.keys(props).join(', ')}.`);
+    for (const key of ['title', 'gain', 'notes']) {
+      if (key in obj && (typeof obj[key] !== 'string' || !obj[key].trim())) throw new Error(`${label}.${key} needs text.`);
+    }
+    const n = obj.estimate_minutes;
+    if (n !== undefined && (!Number.isInteger(n) || n < MINUTES.minimum || n > MINUTES.maximum)) throw new Error(`${label}.estimate_minutes must be 1 to ${MINUTES.maximum}.`);
+  };
+  check(input, REVISION.properties, 'revision');
+  const r = { ...input };
+  if (r.title) r.title = r.title.trim();
+  if (r.gain && [...r.gain].length > 500) throw new Error('revision.gain is at most 500 characters.');
+  if (r.due !== undefined) ymd(r.due, 'revision.due');
+  if (r.steps !== undefined) {
+    const spec = REVISION.properties.steps;
+    if (!Array.isArray(r.steps) || !r.steps.length || r.steps.length > spec.maxItems) throw new Error('revision.steps must contain 1 to 40 steps.');
+    const norm = (title) => title.normalize('NFKC').toLowerCase().replace(/[\p{P}\s]+/gu, ' ').trim();
+    const used = new Set([norm(r.title || '')]);
+    r.steps = r.steps.map((step, i) => {
+      check(step, spec.items.properties, `steps[${i}]`);
+      const title = step.title?.trim();
+      if (!title || !norm(title) || used.has(norm(title))) throw new Error('Each step needs its own distinct title.');
+      used.add(norm(title));
+      const { after = [] } = step;
+      if (!Array.isArray(after) || after.some((j) => !Number.isInteger(j) || j < 0 || j >= i) || new Set(after).size !== after.length) throw new Error(`steps[${i}].after must list distinct earlier step indices, starting at 0.`);
+      return { ...step, title, after };
+    });
+  }
+  return r;
+}
 
 export function gtdTools({ OPEN, zonedToIso, localDate, localTime, inList, mustUuid, contactsOf, withContacts, tool }) {
   const today = (api) => localDate(new Date().toISOString(), api.tz);
   const plusDays = (api, n) => localDate(new Date(Date.now() + n * 86400000).toISOString(), api.tz);
   // Inbox suggestions (js/inbox-suggestion.js): one from the arguments clarify_item takes, names resolved to ids.
   // Nothing is created: an unknown project, tag or person is an error, so the user never gets a surprise.
-  const ymd = (v, what) => { const s = String(v || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new Error(`${what} must be YYYY-MM-DD`); return s; };
   const findTag = (look, ref) => { const n = String(ref).trim().toLowerCase(); const hit = look.tags.filter((g) => g.id === ref || look.tagLabel(g).toLowerCase() === n || g.name.toLowerCase() === n); return hit.find((g) => g.status !== 'dropped') || hit[0] || null; };
   async function toSuggestion(api, it, look) {
     if (!it.id) throw new Error('suggest: each item needs id');
-    if (!SUGGESTION_DECISIONS.includes(it.decision)) throw new Error(`suggest: decision must be one of ${SUGGESTION_DECISIONS.join(', ')}`);
+    if (!DECISIONS.includes(it.decision)) throw new Error(`suggest: decision must be one of ${DECISIONS.join(', ')}`);
     const s = { id: it.id, decision: it.decision };
     if (it.note) s.note = String(it.note).trim().slice(0, 300);
+    if (it.revision !== undefined) s.revision = revisionOf(it.revision, it.decision);
     switch (it.decision) {
+      case 'delegate':
       case 'next_action': {
-        if (!it.project && !(it.tags || []).length) throw new Error('A next action needs a project or at least one tag');
+        if (it.decision === 'delegate') {
+          if (!it.person) throw new Error('delegate needs person');
+          const p = await api.resolvePerson(it.person);
+          s.person_id = p.id; s.person_name = p.name;
+          if (it.follow_up != null) s.follow_up = typeof it.follow_up === 'number' ? plusDays(api, it.follow_up) : ymd(it.follow_up, 'follow_up');
+        } else {
+          if (it.person || it.follow_up != null) throw new Error('Use delegate for person or follow_up.');
+          if (!s.revision && !it.project && !(it.tags || []).length) throw new Error('A next action needs a project or at least one tag');
+        }
         if (it.project) { s.project_id = await api.resolveLiveProject(it.project); s.project_name = (look.projects.find((p) => p.id === s.project_id) || {}).name; }
         if ((it.tags || []).length) {
           s.tag_ids = []; s.tag_labels = [];
-          for (const ref of it.tags) { const g = findTag(look, ref); if (!g) throw new Error(`No tag named "${ref}". Use list_tags, or create_tag first; a suggestion never creates one.`); s.tag_ids.push(g.id); s.tag_labels.push(look.tagLabel(g)); }
+          for (const ref of it.tags) { const g = findTag(look, ref); if (!g || g.status === 'dropped') throw new Error(`No tag named "${ref}". Use list_tags to choose an existing tag.`); if (!s.tag_ids.includes(g.id)) { s.tag_ids.push(g.id); s.tag_labels.push(look.tagLabel(g)); } }
         }
         if (it.planned) s.planned = ymd(it.planned, 'planned');
         if (typeof it.flagged === 'boolean') s.flagged = it.flagged;
         if (it.energy) { if (!ENERGY.includes(it.energy)) throw new Error(`energy must be one of ${ENERGY.join(', ')}`); s.energy = it.energy; }
-        break;
-      }
-      case 'delegate': {
-        if (!it.person) throw new Error('delegate needs person');
-        const p = await api.resolvePerson(it.person);
-        if (!p) throw new Error(`No person named "${it.person}". Use list_people, or save_person first.`);
-        s.person_id = p.id; s.person_name = p.name;
-        if (it.follow_up !== undefined && it.follow_up !== null) s.follow_up = typeof it.follow_up === 'number' ? plusDays(api, it.follow_up) : ymd(it.follow_up, 'follow_up');
         break;
       }
       case 'tickler': if (!it.date) throw new Error('tickler needs date (YYYY-MM-DD)'); s.date = ymd(it.date, 'date'); break;
@@ -69,6 +121,34 @@ export function gtdTools({ OPEN, zonedToIso, localDate, localTime, inList, mustU
   };
   const hourOf = (hhmm) => { if (hhmm === undefined || hhmm === null || hhmm === '') return 9; const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm)); if (!m || +m[1] > 23 || +m[2] > 59) throw new Error('follow_up_time must be HH:MM'); return +m[1] + +m[2] / 60; };
   const followIso = (api, v, hour = 9) => (v === null ? null : zonedToIso(typeof v === 'number' ? plusDays(api, v) : v, hour, api.tz));
+  // Keep the edits, dependencies, placement and approval stamp in the same guarded transaction as the app.
+  async function submitRevision(api, t, s, applyOnly) {
+    if (Date.parse(t.updated_at) > Date.parse(s.at)) throw new Error('The card changed after this draft. Review it in Process Inbox before applying it.');
+    const { due, ...patch } = s.revision === undefined ? {} : revisionOf(s.revision, s.decision);
+    patch.resolve_suggestion = true;
+    if (due) patch.due_at = zonedToIso(due, api.hours.due, api.tz);
+    if (s.planned) patch.planned_at = zonedToIso(ymd(s.planned, 'planned'), api.hours.planned, api.tz);
+    if (s.flagged !== undefined) patch.flagged = s.flagged;
+    if (s.energy) patch.energy = s.energy;
+    if (s.project_id) patch.project_id = s.project_id;
+    if (s.tag_ids?.length) {
+      const old = await api.q(`task_tags?${api.u}&task_id=eq.${t.id}&select=tag_id`);
+      patch.expected_tag_ids = old.map((l) => l.tag_id);
+      patch.tag_ids = [...new Set([...patch.expected_tag_ids, ...s.tag_ids])];
+    }
+    if (s.decision === 'delegate') {
+      if (!s.person_id) throw new Error('Choose a person before delegating.');
+      patch.card_intent = 'delegate';
+      patch.waiting_on = s.person_id;
+      if (s.follow_up) patch.follow_up_at = followIso(api, ymd(s.follow_up, 'follow_up'), api.hours.planned);
+    } else if (patch.steps?.length) patch.card_intent = 'outcome';
+    const saved = await api.q('rpc/revitalize_card', { method: 'POST', body: {
+      owner: api.userId, p_id: t.id, p_updated_at: t.updated_at, p_patch: patch, p_file: !applyOnly,
+    } });
+    const { id, title, in_inbox } = saved.task;
+    return { applied: s.decision, decision: s.decision, says: suggestionLine(s), item: { id, title, in_inbox },
+      steps: saved.steps.map(({ id, title }) => ({ id, title })), undo_id: saved.undo_id };
+  }
   // The contact log (task_contacts): how and when someone was told about a card. Only what the user says
   // happened is recorded; a time is an ISO instant or a day (noon that day), never one still to come.
   const VIA = ['email', 'text', 'in_person', 'phone', 'chat', 'task_list'];
@@ -119,20 +199,24 @@ export function gtdTools({ OPEN, zonedToIso, localDate, localTime, inList, mustU
   return [
     {
       name: 'clarify_item',
-      description: 'Clarify (process) one Inbox item with a GTD decision: next_action (give project and/or tags, optional planned/energy/flagged), done (took under 2 minutes), delegate (person, follow_up), project (becomes a project; first_action optional), someday (parks it under an on-hold Someday tag), tickler (date: back in the Inbox that day), trash (dropped, not deleted), reference (filed in Reference under topic), slipbox (an idea to think with, not an action: a fleeting note in the slipbox, with source), reading (something to read/watch/listen to: onto the reading list, up next). Go one item at a time with the user (list_inbox), asking what it is. Mode "suggest" writes the decision as Claude\'s suggestion on the item instead of doing it (several at once in items): the user sees it in Process Inbox and presses Submit; decision "suggested" presses Submit for them when they say so. A suggestion only names projects, tags and people that exist.',
+      description: 'Process Inbox decisions. Use mode "suggest" to draft one item or a batch for review. Choose next_action (project or tags), delegate (person, follow_up), done, project (name, first_action), someday (category), tickler (date), trash, reference (topic), slipbox (source) or reading (type). Next actions and delegations may include revision, project, tags, planned, energy and flagged. Use existing names or ids only. A draft can leave filing open. To submit a revision, show all proposed fields and steps and obtain explicit approval first. Decision "suggested" applies the pending suggestion and files it (a revision needs a project or tag to file). Pass apply_only to keep the revised card in the Inbox instead.',
       inputSchema: {
         type: 'object',
         properties: {
           id: { type: 'string' },
           decision: { type: 'string', enum: [...DECISIONS, 'suggested'], description: 'The clarify decision; "suggested" presses Submit on the item\'s pending suggestion (when the user says submit)' },
-          mode: { type: 'string', enum: ['do', 'suggest'], description: '"suggest": write the decision as a suggestion on the item instead of doing it; the user presses Submit in Process Inbox. Default "do".' },
+          mode: { type: 'string', enum: ['do', 'suggest', 'undo'], description: 'Use suggest for drafts. Default do applies a decision immediately. Use undo with undo_id only on request.' },
+          revision: REVISION,
+          undo_id: { type: 'string', description: 'mode undo only. The receipt from submitting a revision.' },
+          apply_only: { type: 'boolean', description: 'With decision suggested for next_action or delegate, apply the approved changes and stay in Inbox.' },
+          suggested_at: { type: 'string', description: 'When submitting, pass suggestion.at from the reviewed draft to reject a replacement.' },
           note: { type: 'string', description: 'suggest: one line saying why (shown with the suggestion in the app)' },
           items: { type: 'array', items: { type: 'object' }, description: 'suggest: several items at once, each {id, decision, ...the same fields, note}; one call for the whole Inbox. The top-level id and decision may then be left out.' },
           source: { type: 'string', description: 'slipbox: where the idea came from' },
           type: { type: 'string', enum: ['book', 'article', 'video', 'podcast', 'other'], description: 'reading: what kind' },
-          project: { type: 'string', description: 'next_action: project name or id' },
-          tags: { type: 'array', items: { type: 'string' }, description: 'next_action: contexts like "Phone"' },
-          planned: { type: 'string', description: 'next_action: YYYY-MM-DD' },
+          project: { type: 'string', description: 'next_action or delegate draft: project name or id' },
+          tags: { type: 'array', items: { type: 'string' }, description: 'next_action or delegate draft: contexts like "Phone"' },
+          planned: { type: 'string', description: 'next_action or delegate draft: YYYY-MM-DD' },
           energy: { type: 'string', enum: ENERGY },
           flagged: { type: 'boolean' },
           person: { type: 'string', description: 'delegate: who (name or id; new names become people)' },
@@ -146,22 +230,35 @@ export function gtdTools({ OPEN, zonedToIso, localDate, localTime, inList, mustU
         required: [],
       },
       async run(api, a) {
-        if (a.mode === 'suggest') { // Claude's draft, waiting for the user's Submit (js/inbox-suggestion.js; migration 20261115000001)
+        if (a.mode === 'undo') {
+          const out = await api.q('rpc/revitalize_undo', { method: 'POST', body: { p_undo_id: mustUuid(a.undo_id, 'undo_id'), owner: api.userId } });
+          return { undone: a.undo_id, id: out.task?.id };
+        }
+        if (a.mode === 'suggest') { // Pending drafts only. No tasks, steps, projects, people or links created.
+          if (a.items?.length && a.revision !== undefined) throw new Error('In a batch, include revision on each item that needs edits.');
           const items = Array.isArray(a.items) && a.items.length ? a.items : [a];
           const look = await api.lookups();
           const list = [];
           for (const it of items) list.push(await toSuggestion(api, it, look));
           const res = await api.q('rpc/inbox_suggest', { method: 'POST', body: { p_items: list, owner: api.userId } });
           const ok = new Set(res.suggested || []);
-          return { suggested: ok.size, skipped: res.skipped || [], items: list.filter((s) => ok.has(s.id)).map((s) => ({ id: s.id, says: suggestionLine(s), note: s.note })),
-            next: 'The user presses Submit on each in Process Inbox (items with a suggestion come first). When they say "submit", clarify_item decision "suggested" presses it for them.' };
+          return { suggested: ok.size, skipped: res.skipped || [], items: list.filter((s) => ok.has(s.id)).map((s) => ({ ...s, says: suggestionLine(s) })),
+            next: 'Review in Process Inbox. Show all proposed changes, including steps, before submitting. Use decision "suggested" only on explicit approval.' };
         }
+        if (a.mode !== undefined && a.mode !== 'do') throw new Error('mode must be suggest, do or undo.');
+        if (a.revision !== undefined || a.items !== undefined) throw new Error('Use mode "suggest" to draft a revision or batch for approval.');
+        if (a.apply_only && a.decision !== 'suggested') throw new Error('apply_only requires decision "suggested".');
         if (!a.id || !a.decision) throw new Error('id and decision are required');
         if (a.decision === 'suggested') { // press Submit for the user: the pending suggestion goes through the decision it names
           const t0 = await api.task(a.id);
           const s = pendingSuggestion(t0);
           if (!s) throw new Error('No pending suggestion on that item (list_inbox shows them).');
           if (!t0.in_inbox) throw new Error('That item has left the Inbox already.');
+          if (a.suggested_at !== undefined && a.suggested_at !== s.at) throw new Error('That draft was replaced. Review the current suggestion first.');
+          if (hasRevision(s) || a.apply_only) {
+            if (!['next_action', 'delegate'].includes(s.decision)) throw new Error('Revisions and apply_only require next_action or delegate.');
+            return submitRevision(api, t0, s, a.apply_only);
+          }
           const look = await api.lookups();
           const labels = (s.tag_ids || []).map((id) => { const g = look.tags.find((x) => x.id === id); return g ? look.tagLabel(g) : null; }).filter(Boolean);
           const out = await tool('clarify_item').run(api, { id: t0.id, decision: s.decision, project: s.project_id || undefined, tags: labels.length ? labels : undefined, planned: s.planned, flagged: s.flagged, energy: s.energy,

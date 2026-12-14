@@ -1,4 +1,4 @@
-// Ask Claude about a card: a prompt on the clipboard that tells Claude where you are, what the card holds
+// Ask about a card: a prompt on the clipboard that tells an assistant where you are, what the card holds
 // and what you want, to paste into any chat that has the Todo Tooling tools (or none: the card is in the
 // text). Offered on the card's editor and panel ("Ask Claude…"), on the Clarify screen, and with C on a
 // selected item. The sheet lists the usual asks; "Just the card" leaves the ask to you. It sits on #sheet2,
@@ -12,8 +12,10 @@ import { stepsOf } from './tree.js';
 import { attachmentsFor } from './editors/attachField.js';
 import { cardBlockers } from './availability.js';
 import { waitingPerson, isWaiting } from './gtd.js';
+import { REVISION_PROMPT } from './inbox-suggestion.js';
 
 export const ASKS = [
+  ['revitalize', 'Revitalize this card', 'Draft a clearer card for me to review. If the outcome takes several actions, suggest steps and what needs to come first.'],
   ['clarify', 'Clarify it with me', 'Is it a next action, a project, someday, reference, or something to hand off? Ask me what you need, then suggest the decision.'],
   ['steps', 'Break it into steps', 'Suggest the concrete steps, first step first. I’ll say when to add them.'],
   ['draft', 'Draft the message', 'Draft the email or message this needs: short, in my voice.'],
@@ -33,7 +35,7 @@ export function whereAmI() {
   return h1 ? h1.textContent.trim() : view;
 }
 
-// The prompt: the card as the user sees it, one line per thing, then the ask, then how Claude can act.
+// The prompt: the card as the user sees it, one line per thing, then the ask and available tools.
 export function askPrompt(t, askKey = 'card', where = whereAmI()) {
   const ask = ASKS.find(([k]) => k === askKey);
   const p = t.project_id && byId(db.projects, t.project_id);
@@ -55,24 +57,29 @@ export function askPrompt(t, askKey = 'card', where = whereAmI()) {
   if (t.completed_at) facts.push(`Completed ${fmtDate(t.completed_at)}`); else if (t.dropped_at) facts.push(`Dropped ${fmtDate(t.dropped_at)}`);
   facts.push(`Captured ${fmtDate(t.created_at)}`);
   const lines = [`Help me with this card in Todo Tooling: “${t.title}”`, `Where I am: ${where}. Card: ${location.origin}${location.pathname}#task/${t.id} (id ${t.id}).`, facts.join(' · ')];
-  if (t.gain) lines.push(`What I gain: ${t.gain}${t.gain_by === 'agent' ? ' (Claude suggested this; I haven’t kept it yet)' : ''}`);
+  if (t.gain) lines.push(`What I gain: ${t.gain}${t.gain_by === 'agent' ? ' (an assistant suggested this, I haven’t kept it yet)' : ''}`);
   if (t.gain_cost) lines.push(`If I don’t: ${t.gain_cost}`);
   if (t.notes) lines.push(`Notes:\n${t.notes}`);
   const steps = stepsOf(t).filter(isOpen);
   if (steps.length) lines.push(`Steps:\n${steps.map((s, i) => `${i + 1}. ${s.title}`).join('\n')}`);
   const files = attachmentsFor('task_id', t.id);
   if (files.length) lines.push(`Attached: ${files.map((f) => f.name).join(', ')}`);
+  if (t.field_skips?.length) lines.push(`Fields I skipped: ${t.field_skips.join(', ')}`);
   lines.push('', `What I want: ${ask && ask[0] !== 'card' ? ask[2] : ''}`.trimEnd(), '');
-  lines.push(`If you have my Todo Tooling tools, get_task ${t.id} has the whole card, and clarify_item, update_task and break_down can change it. Suggest first; change the card only when I say so.`);
+  if (askKey === 'revitalize' && t.in_inbox) {
+    lines.push(`If you have my Todo Tooling tools, check get_task ${t.id} and settings first. Use clarify_item with mode "suggest" for this id only. Choose next_action or delegate. Ask before replacing any pending draft. ${REVISION_PROMPT} Without tools, show me the draft here.`);
+  } else {
+    lines.push(`If you have my Todo Tooling tools, get_task ${t.id} has the whole card. Suggest first and change the card only when I say so.`);
+  }
   return lines.join('\n');
 }
 
 // Copy it; where there is no clipboard, show it to copy by hand.
 export async function copyAsk(t, askKey = 'card') {
   const text = askPrompt(t, askKey);
-  try { await navigator.clipboard.writeText(text); toast('Copied for Claude: paste it into a chat'); return true; } catch {
+  try { await navigator.clipboard.writeText(text); toast('Prompt copied. Paste it into your chat.'); return true; } catch {
     const dlg = $('#sheet2');
-    dlg.innerHTML = `<form method="dialog" class="ask-claude"><h2>Copy this for Claude</h2><textarea readonly rows="14" aria-label="The prompt">${esc(text)}</textarea>
+    dlg.innerHTML = `<form method="dialog" class="ask-claude"><h2>Copy this prompt</h2><textarea readonly rows="14" aria-label="The prompt">${esc(text)}</textarea>
       <div class="actions"><div class="right"><button class="btn primary">Done</button></div></div></form>`;
     if (!dlg.open) dlg.showModal();
     const ta = $('textarea', dlg); ta.focus(); ta.select();
@@ -83,10 +90,10 @@ export async function copyAsk(t, askKey = 'card') {
 export function openAskClaude(t) {
   if (!t) return;
   const dlg = $('#sheet2');
-  dlg.innerHTML = `<form method="dialog" class="ask-claude"><h2>Ask Claude about “${esc(t.title)}”</h2>
-    <p class="hint">Copies a prompt that says where you are, what the card holds and what you want. Paste it into any chat with your Todo Tooling tools.</p>
+  dlg.innerHTML = `<form method="dialog" class="ask-claude"><h2>Ask about “${esc(t.title)}”</h2>
+    <p class="hint">Copies the card and your question. Paste it into ChatGPT, Claude or another chat with your Todo Tooling tools.</p>
     <div class="ask-list">${ASKS.map(([k, l, sub]) => `<button type="button" class="ask-choice" data-ask="${k}"><b>${esc(l)}</b><span>${esc(sub)}</span></button>`).join('')}</div>
-    <label class="ask-pair" title="The copied prompt gains a part that connects that computer first: a pairing code its Claude Code trades for a token of its own"><input type="checkbox" data-ask-pair><span><b>For a computer that isn’t connected yet</b><span>Adds a pairing code. It works once and dies in ten minutes.</span></span></label>
+    <label class="ask-pair"><input type="checkbox" data-ask-pair><span><b>For a computer that isn’t connected yet</b><span>Adds a pairing code for Claude Code only. It works once and dies in ten minutes.</span></span></label>
     <div class="actions"><div class="right"><button type="button" class="btn" data-cancel>Cancel</button></div></div></form>`;
   $('[data-cancel]', dlg).onclick = () => dlg.close();
   dlg.querySelectorAll('[data-ask]').forEach((b) => { b.onclick = async () => {

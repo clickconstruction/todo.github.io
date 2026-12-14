@@ -8,6 +8,7 @@
 
 import PostalMime from 'postal-mime';
 import { pendingSuggestion, suggestionLine } from '../../js/inbox-suggestion.js';
+import { FIELD_DEFAULTS, normalizeFieldPreferences } from '../../js/field-policy.js';
 import { handleGeo, makePlaceResolver, loadPlaceData, decodeSnapshot } from './geo.js';
 import { sendDueReminders, sendReviewReminders, sendDailyReminders } from './reminders.js';
 import { deliver, sendQueuedTests } from './deliver.js';
@@ -45,8 +46,8 @@ import { cleanSourceLink } from '../../js/source-link.js';
 const SERVER_INFO = { name: 'todotooling', version: '0.1.0' };
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const INSTRUCTIONS = `Todo Tooling is the user's GTD system. Capture anything new with capture (it lands in the Inbox).
-What do I gain?: every action can carry the user's gain (why it's worth doing; a project's gain is its purpose). When capturing, ask what they gain if it isn't obvious and pass it as gain; capture then says which project it fits. Never present your own wording as theirs: drafts go in with gain_suggested (or gains action suggest) and show as "Claude suggested" until kept. Use gains to explain priorities, and gains missing / report to help them drop ideas with no clear payoff.
-Clarify inbox items one at a time with clarify_item (next_action, done, delegate, project, someday, tickler, trash, reference), or with update_task: an item leaves the Inbox once it has a project, a tag or a person (waiting_on / agenda_for). Inbox suggestions: when the user asks you to draft, prepare or go through their Inbox with them, call list_inbox and put a suggestion on each item (clarify_item mode "suggest", all at once in items, a short note each, only projects, tags and people that exist); they press Submit in Process Inbox, where your suggestion shows beside their own choices. Decide for them (mode do, or decision "suggested" to press Submit) only when they say so.
+Every action can carry the user's gain (why it is worth doing). A project's gain is its purpose. Follow the user's field_preferences in settings and any field_skips on the card when prompting for missing fields. Always allow quick capture. Never present your wording as theirs. Use gain_suggested or gains action suggest for your own draft, or revision.gain when drafting an Inbox proposal.
+When asked to draft or process the Inbox, call list_inbox and suggest only for missing ids via clarify_item mode "suggest" (batch in items, short note each, existing projects, tags and people only). For Revitalize Card include useful edits in revision. Prefer next_action for a breakdown. Respect field_preferences and per-card field_skips. Never volunteer unnecessary fields. The user reviews drafts in Process Inbox. Show the entire revision including steps before asking for approval. Apply a proposal with decision "suggested" only on explicit approval. Use mode "do" only when asked to act directly.
 Delegation: delegate (or update_task waiting_on + follow_up) makes an item wait on a person; it is then not a next action. You never send anything: delegate and draft_nudge return a drafted message and mailto/sms link for the user to send. Each card keeps a contact log of how and when its person was told: pass via (email, text, in_person, phone, chat, task_list) and, when it was earlier, asked_at to delegate once the user says how they told them, and via to draft_nudge once a nudge has gone; contact_log reads and corrects the log. Record only what the user says happened. list_waiting shows follow-ups due, with each card's contacts; add_agenda_item/list_agenda keep what to discuss with someone. People: list_people, save_person.
 Tickler: tickle puts an item (or a new reminder) out of sight until a day, then it is back in the Inbox. Reference: search_reference / save_reference hold non-actionable information (codes, warranties); reveal hidden values only when the user asks. Energy (low/medium/high) is set with update_task and filtered with list_tasks max_energy.
 Use planned for when the user intends to work on something and due only for hard deadlines; flagged means "important now". Dates are YYYY-MM-DD in the user's timezone; a plain date lands at the user's default time (Settings → Dates).
@@ -720,6 +721,8 @@ class Api {
         return !t.completed_at && !t.dropped_at && held ? `Not available: tag “${tagLabel(held)}” is on hold` : undefined; })(),
       project_tags: pLinks.filter((l) => l.project_id === t.project_id).map((l) => tags.find((x) => x.id === l.tag_id)).filter(Boolean).map(tagLabel),
       estimate_minutes: t.estimate_minutes ?? undefined,
+      field_skips: t.field_skips?.length ? t.field_skips : undefined,
+      card_intent: t.card_intent || undefined,
       energy: t.energy || undefined,
       mac_folder: t.folder_path || undefined,
       source_link: t.source_link || undefined,
@@ -1016,6 +1019,7 @@ async function taskWithTree(api, id) {
   collect(task.id, 0);
   const shaped = new Map((await api.shape([task, ...all])).map((x) => [x.id, x]));
   const out = shaped.get(task.id);
+  if (task.in_inbox && pendingSuggestion(task)) out.suggestion = task.suggestion;
   if (all.length) {
     const build = (pid) => kids(pid).map((t) => { const x = shaped.get(t.id); const k = build(t.id); if (k.length) x.steps = k; return x; });
     const leaves = all.filter((t) => !kidsOf.has(t.id) && (!t.dropped_at || t.completed_at));
@@ -1187,13 +1191,13 @@ const TOOLS = [
   },
   {
     name: 'list_inbox',
-    description: 'List open Inbox items (captured but not yet clarified), oldest first. Items waiting in the tickler are left out until their day (list_tickler).',
+    description: 'List open Inbox items, oldest first, with complete pending drafts, ids missing suggestions, field_preferences and any field_skips. Future tickler items are left out until their day (list_tickler).',
     inputSchema: { type: 'object', properties: { limit: { type: 'integer', default: 100 } } },
     async run(api, { limit = 100 }) {
       const now = new Date().toISOString();
       const rows = await api.q(`tasks?${api.u}&${OPEN}&in_inbox=is.true&parent_id=is.null&or=(tickler.is.false,defer_at.is.null,defer_at.lte.${now})&order=created_at.asc&limit=${Math.min(+limit || 100, 500)}&select=*`);
       const items = await api.shape(rows);
-      // Claude's pending suggestion on each item, in words (js/inbox-suggestion.js), and which items still have none.
+      // The full pending draft plus a short summary using current names.
       const look = rows.some(pendingSuggestion) ? await api.lookups() : null;
       let suggested = 0;
       items.forEach((it, i) => {
@@ -1201,10 +1205,11 @@ const TOOLS = [
         if (!s) return;
         suggested += 1;
         const tagOf = (id) => { const g = look.tags.find((x) => x.id === id); return g ? look.tagLabel(g) : null; };
-        it.suggestion = { decision: s.decision, says: suggestionLine(s, { project: (look.projects.find((p) => p.id === s.project_id) || {}).name || s.project_name, tags: s.tag_ids ? s.tag_ids.map(tagOf).filter(Boolean) : s.tag_labels, person: (look.people.find((p) => p.id === s.person_id) || {}).name || s.person_name }), note: s.note || undefined, at: s.at };
+        it.suggestion = { ...s, says: suggestionLine(s, { project: (look.projects.find((p) => p.id === s.project_id) || {}).name || s.project_name, tags: s.tag_ids ? s.tag_ids.map(tagOf).filter(Boolean) : s.tag_labels, person: (look.people.find((p) => p.id === s.person_id) || {}).name || s.person_name }) };
       });
       return { count: rows.length, suggested, missing: rows.filter((t) => !pendingSuggestion(t)).map((t) => t.id), items,
-        how: 'suggestion = Claude\'s draft of the clarify decision, waiting for the user\'s Submit in Process Inbox. Draft the missing ones with clarify_item mode "suggest" (all at once in items); press Submit for them only when they say so (clarify_item decision "suggested").' };
+        field_preferences: normalizeFieldPreferences(api.settings.field_preferences),
+        how: 'Draft missing items with clarify_item mode "suggest". Respect per-card field_skips. Suggest essential gaps and relevant helpful fields. Omit unsolicited unnecessary fields. Show the full suggestion, including revision and steps, before asking for approval. Submit with decision "suggested" only when explicitly asked.' };
     },
   },
   {
@@ -1534,6 +1539,8 @@ const TOOLS = [
         completed_at: { type: 'string', description: 'When it was completed (ISO time or YYYY-MM-DD), to backdate; implies status completed' },
         dropped_at: { type: 'string', description: 'When it was dropped (ISO time or YYYY-MM-DD), to backdate; implies status dropped' },
         estimate_minutes: { type: ['integer', 'null'], description: 'How long it takes, in minutes; null to clear' },
+        field_skips: { type: 'array', items: { type: 'string', enum: Object.keys(FIELD_DEFAULTS) }, description: 'Only on request, replace fields skipped on this card. [] restores prompts. This never clears values or changes account preferences.' },
+        card_intent: { type: ['string', 'null'], enum: ['single', 'outcome', 'delegate', 'timebox', 'file', null], description: 'Set the focus for card prompts only on request. Null restores automatic selection.' },
         repeat: {
           type: ['object', 'null'],
           description: 'Repeat rule, or null to stop repeating. {every, unit: day|week|month|year, weekdays?: [0-6] (Sun=0, with unit week), from?: assigned|completion (default assigned = fixed schedule), end_count?, end_until?: YYYY-MM-DD}. Completing it creates the next occurrence.',
@@ -1580,6 +1587,14 @@ const TOOLS = [
       if (a.gain_cost !== undefined) patch.gain_cost = String(a.gain_cost || '').trim().slice(0, 500);
       if (a.gain_met !== undefined) patch.gain_met = a.gain_met || null;
       if (a.estimate_minutes !== undefined) patch.estimate_minutes = a.estimate_minutes === null ? null : Math.max(0, Math.round(Number(a.estimate_minutes)));
+      if (a.field_skips !== undefined) {
+        if (!Array.isArray(a.field_skips) || a.field_skips.some((key) => typeof key !== 'string' || !Object.hasOwn(FIELD_DEFAULTS, key))) throw new Error('field_skips must list known field names.');
+        patch.field_skips = [...new Set(a.field_skips)];
+      }
+      if (a.card_intent !== undefined) {
+        if (!['single', 'outcome', 'delegate', 'timebox', 'file', null].includes(a.card_intent)) throw new Error('Unknown card_intent.');
+        patch.card_intent = a.card_intent;
+      }
       Object.assign(patch, await api.locationPatch(a));
       if (a.repeat !== undefined) patch.repeat_rule = repeatRule(a.repeat, api.tz, task.repeat_rule);
       if (a.daily !== undefined) patch.daily = a.daily === null || a.daily === '' ? null : { ...readDaily(a.daily), ...(task.daily && task.daily.since ? { since: task.daily.since } : {}) };

@@ -12,6 +12,7 @@ import { db, app, sb, run, syncRow, esc, byId, isOpen, toast, $ } from '../state
 import { setCompleted, refreshTasks, capture, setLinks } from '../data.js';
 import { startOfToday, addDays, atDefaultTime, isOverdue, fmtDate } from '../dates.js';
 import { dayKey } from '../gtd.js';
+import { fieldPreferences, fieldBadge, openFieldPreferences, preferenceButton, taskFields } from '../field-preferences.js';
 import { gainOf } from '../gain.js';
 import { titleHtml } from '../rows.js';
 import { rowFor } from './daily.js';
@@ -147,7 +148,7 @@ function typing() {
 // you); what arrived then is drawn as soon as the sheet closes.
 function redraw() {
   if (!location.hash.startsWith('#six')) return;
-  if ($('#sheet').open || $('#sheet2').open || typing()) { S().dirty = true; return; }
+  if ($('#sheet').open || $('#sheet2').open || $('.fp-dialog[open]') || typing()) { S().dirty = true; return; }
   app.render();
 }
 const drawIfDirty = () => { if (S().dirty && location.hash.startsWith('#six')) app.render(); };
@@ -170,22 +171,40 @@ function chips(t, carriedIn, which) {
 // project's purpose; written from here when there is none.
 function gainLine(t) {
   const g = gainOf(t, db.projects);
+  if (!g && (fieldPreferences().gain === 'unnecessary' || t.field_skips?.includes('gain'))) return '';
   if (!g) return `<span class="hint six-nogain">Gain · not written yet.</span> <button type="button" class="link-btn" data-task="${t.id}">Write it</button>`;
-  if (g.suggested) return `<span class="chip sug">Claude suggested</span> ${esc(g.text)} <button type="button" class="link-btn" data-six="keep-gain" data-id="${t.id}">Keep</button>`;
+  if (g.suggested) return `<span class="chip sug" role="img" aria-label="Assistant suggestion" title="Assistant suggestion">✦</span> ${esc(g.text)} <button type="button" class="link-btn" data-six="keep-gain" data-id="${t.id}">Keep</button>`;
   return `→ ${esc(g.text)}${g.own ? '' : ` <span class="hint">· from ${esc(g.project)}</span>`}`;
 }
+function sixFields(t, check) {
+  const all = check(t);
+  const missingGain = all.find(g => g.key === 'gain');
+  const gain = gainLine(t) + (missingGain ? ' ' + fieldBadge(missingGain, 'data-six', !!gainOf(t, db.projects)) : '');
+  const gaps = all.filter(g => g.key !== 'gain');
+  return `${gain ? `<p class="six-gain">${gain}</p>` : ''}
+    ${gaps.length ? `<div class="fp-badges">${gaps.map(g => fieldBadge(g, 'data-six')).join('')}</div>` : ''}`;
+}
+document.addEventListener('fieldpreferenceschange', () => {
+  const nodes = document.querySelectorAll('[data-six-fields]');
+  if (!nodes.length) return;
+  const check = taskFields();
+  for (const node of nodes) {
+    const t = byId(db.tasks, node.dataset.sixFields);
+    if (t) node.innerHTML = sixFields(t, check);
+  }
+});
 const lit = (id) => (S().flash.has(id) ? ' six-lit' : '');
-function nowCard(t, i, n, carriedIn) {
+function nowCard(t, i, n, carriedIn, check) {
   return `<section class="six-now${lit(t.id)}" aria-label="Now" data-six-card="${t.id}">
     <div class="six-now-head"><span class="six-label">Now · ${i + 1} of ${n}</span><span class="row-meta">${chips(t, carriedIn, 'today')}</span></div>
     <h2 class="six-now-title" data-task="${t.id}">${titleHtml(t.title)}</h2>
-    <p class="six-gain">${gainLine(t)}</p>
+    <div data-six-fields="${t.id}">${sixFields(t, check)}</div>
     <div class="six-now-btns"><button type="button" class="btn primary" data-six="done" data-id="${t.id}">Done</button><button type="button" class="btn" data-six="bottom" data-id="${t.id}">Not now, to the bottom</button><button type="button" class="btn" data-six="tomorrow" data-id="${t.id}">Tomorrow</button><button type="button" class="btn link" data-task="${t.id}">Edit details</button></div>
   </section>`;
 }
 // A dropped card stays in its place but isn't done: a grey ✕, and a tap brings it back.
 const isDropped = (t) => !!t.dropped_at && !t.completed_at;
-function rowHtml(t, i, n, which, carriedIn) {
+function rowHtml(t, i, n, which, carriedIn, check) {
   const open = isOpen(t);
   const dropped = isDropped(t);
   const other = which === 'today' ? 'tomorrow' : 'today';
@@ -193,7 +212,7 @@ function rowHtml(t, i, n, which, carriedIn) {
   return `<div class="six-row ${open ? '' : 'done'}${lit(t.id)}" data-six-card="${t.id}">
     <button type="button" class="check ${open ? (isOverdue(t) ? 'overdue' : t.flagged ? 'flagged' : '') : dropped ? 'dropped' : 'done'}" data-six="${open ? 'done' : dropped ? 'undrop' : 'reopen'}" data-id="${t.id}" aria-label="${open ? 'Done' : dropped ? 'Dropped; tap to bring it back' : 'Done; tap to reopen'}">${dropped ? '✕' : '✓'}</button>
     <span class="six-num">${i + 1}</span>
-    <div class="row-main" data-task="${t.id}"><div class="row-title">${titleHtml(t.title)}</div><div class="row-meta">${chips(t, carriedIn, which)}${state}</div>${open ? `<p class="six-gain">${gainLine(t)}</p>` : ''}</div>
+    <div class="row-main" data-task="${t.id}"><div class="row-title">${titleHtml(t.title)}</div><div class="row-meta">${chips(t, carriedIn, which)}${state}</div>${open ? `<div data-six-fields="${t.id}">${sixFields(t, check)}</div>` : ''}</div>
     ${open ? `<span class="six-ctl"><button type="button" class="six-ib" data-six="up" data-id="${t.id}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button type="button" class="six-ib" data-six="down" data-id="${t.id}" aria-label="Move down" ${i === n - 1 ? 'disabled' : ''}>↓</button><button type="button" class="btn small" data-six="${other}" data-id="${t.id}">${other === 'tomorrow' ? 'Tomorrow' : 'Today'}</button><button type="button" class="six-ib" data-six="remove" data-id="${t.id}" aria-label="Take off the list">×</button></span>` : ''}
   </div>`;
 }
@@ -210,12 +229,13 @@ export function viewSix(arg) {
   const carried = new Set(which === 'today' && r ? (r.carried || []).filter((id) => items.some((t) => t.id === id)) : []);
   const doneN = items.filter((t) => t.completed_at).length; // dropped isn't done
   const droppedN = items.filter(isDropped).length;
+  const check = taskFields();
   let thenShown = false;
   const body = items.map((t, i) => {
-    if (t === now) return nowCard(t, i, items.length, carried.has(t.id));
+    if (t === now) return nowCard(t, i, items.length, carried.has(t.id), check);
     let head = '';
     if (now && isOpen(t) && !thenShown) { thenShown = true; head = '<p class="six-then">Then</p>'; }
-    return head + rowHtml(t, i, items.length, which, carried.has(t.id));
+    return head + rowHtml(t, i, items.length, which, carried.has(t.id), check);
   }).join('');
   const s = S();
   s.dirty = false;
@@ -223,7 +243,7 @@ export function viewSix(arg) {
   const full = items.length >= SIX;
   const tab = (w, label) => `<a href="#six/${w}" role="tab" class="${which === w ? 'on' : ''}" aria-selected="${which === w}">${label}</a>`;
   return `<div class="view-head"><h1 class="six">Six</h1><span class="six-seg" role="tablist" aria-label="Which day">${tab('today', 'Today')}${tab('tomorrow', 'Tomorrow')}</span></div>
-    <p class="view-sub">${esc(dayOf(key).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${items.length ? `${doneN} of ${items.length} done${droppedN ? ` · ${droppedN} dropped` : ''}` : 'nothing picked yet'} <span class="hint">· from ${esc(eveningLabel())}, Tomorrow opens first</span></p>
+    <p class="view-sub">${esc(dayOf(key).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${items.length ? `${doneN} of ${items.length} done${droppedN ? ` · ${droppedN} dropped` : ''}` : 'nothing picked yet'} <span class="hint">· from ${esc(eveningLabel())}, Tomorrow opens first</span> · ${preferenceButton('data-six')}</p>
     ${carried.size ? `<div class="six-carried${[...carried].some((id) => s.flash.has(id)) ? ' six-in' : ''}" role="status"><span>${carried.size === 1 ? 'One came over from yesterday and sits' : `${carried.size} came over from yesterday and sit`} at the top.</span><button type="button" class="link-btn" data-six="uncarry">Undo</button></div>` : ''}
     ${items.length ? body : '<div class="six-empty">Six things, in order. Work the first until it is finished, then the second. What is left tonight goes to the top of tomorrow.</div>'}
     ${which === 'today' && items.length && !open.length ? (droppedN ? '<p class="six-all quiet">Nothing left open</p>' : '<p class="six-all">All done ✓</p>') : ''}
@@ -271,6 +291,14 @@ export async function createAndAdd(key, a, ids, opts = {}) {
 // ---------- actions and keys ----------
 export async function sixAction(el) {
   const a = el.dataset.six;
+  if (a === 'preferences') {
+    const scope = el.closest('[data-six-card]');
+    openFieldPreferences(el.dataset.key, () => {
+      const target = scope?.querySelector(`[data-key="${el.dataset.key}"]`) || $('[data-six=preferences]');
+      target?.focus({ preventScroll: true });
+    }, el);
+    return;
+  }
   const which = whichOf(location.hash.split('/')[1]);
   const key = keyOf(which);
   const t = el.dataset.id && byId(db.tasks, el.dataset.id);
