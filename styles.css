@@ -2072,6 +2072,7 @@ body:has([data-tree-map]) :is(.fab, .search-fab) { display: none; }
 .six-num { flex: none; width: 18px; margin-top: 3px; font-size: 13px; font-weight: 700; color: var(--muted); text-align: right; }
 .six-ctl { display: flex; gap: 4px; align-items: center; flex: none; flex-wrap: wrap; justify-content: flex-end; max-width: 46%; }
 .six-ib { width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); display: grid; place-items: center; padding: 0; cursor: pointer; font: inherit; font-size: 16px; }
+@media (max-width: 360px) { .six-ctl .btn.small { padding-inline: 6px; } }
 .six-ib:disabled { opacity: .4; cursor: default; }
 .six-empty { padding: 20px; border-radius: 14px; background: var(--surface); border: 1px dashed var(--line); color: var(--muted); }
 .six-all { margin: 12px 4px; color: var(--ok); font-weight: 600; }

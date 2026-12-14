@@ -60,7 +60,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -1220,6 +1220,48 @@ async function captureDetails(check) {
   const made3 = t.tasks.find((x) => x.title === 'Order fittings');
   const tmr = new Date(); tmr.setDate(tmr.getDate() + 1);
   check('saved: project, tag and due tomorrow', !!made3 && made3.project_id === 'p3' && t.task_tags.some((l) => l.task_id === made3.id && l.tag_id === 'g1') && dk(new Date(made3.due_at)) === dk(tmr), made3 ? `${made3.project_id} ${made3.due_at}` : 'not made');
+}
+
+// Fit in uses the scheduler without navigating away or changing the Six order.
+async function sixFit(check) {
+  const { db } = await import('/js/state.js');
+  const { dayKey } = await import('/js/gtd.js');
+  const { startOfToday, addDays } = await import('/js/dates.js');
+  const today = startOfToday(), tomorrow = addDays(today, 1);
+  const cards = db.tasks.filter(t => !t.completed_at && !t.dropped_at && !t.scheduled_at && !t.in_inbox && !t.parent_id).slice(0, 4);
+  const ids = cards.map(t => t.id);
+  const makeList = (date, focus) => ({ day: dayKey(date), focus, carried_at: new Date().toISOString() });
+  db.dailyReviews = [makeList(today, ids.slice(0, 2)), makeList(tomorrow, ids.slice(2))];
+  const fit = id => $(`[data-six="fit"][data-id="${id}"]`);
+  const day = () => $('#sheet [name="day"]').value;
+  await go('#six/today');
+  for (const id of ids.slice(0, 2)) {
+    fit(id).click();
+    check('Now and Then can timebox today', $('#sheet').open && day() === dayKey(today) && has('#sheet', 'Timebox'));
+    $('#sheet [data-cancel]').click();
+  }
+  check('cancel leaves both cards alone', !cards[0].scheduled_at && !cards[1].scheduled_at && location.hash === '#six/today');
+  await go('#six/tomorrow');
+  const id = ids[2];
+  const task = () => T().tasks.find(t => t.id === id);
+  fit(id).click();
+  check('Tomorrow opens on its own date', day() === dayKey(tomorrow));
+  const save = async (at, minutes) => {
+    const form = $('#sheet .sched-form');
+    form.elements.time.value = at;
+    form.elements.minutes.value = minutes;
+    form.requestSubmit();
+    await wait(250);
+  };
+  await save('10:00', '45');
+  check('the saved timebox is visible in Six', task().scheduled_minutes === 45 && new Date(task().scheduled_at).getHours() === 10 && !!$('.six-time') && fit(id).textContent === 'Edit time');
+  fit(id).click();
+  check('Edit time reopens the same reservation', day() === dayKey(tomorrow) && $('#sheet [name=time]').value === '10:00' && $('#sheet [name=minutes]').value === '45');
+  await save('11:00', '30');
+  check('editing changes the reservation in place', task().scheduled_minutes === 30 && new Date(task().scheduled_at).getHours() === 11 && location.hash === '#six/tomorrow');
+  fit(id).click();
+  $('#sheet [data-unschedule]').click(); await wait(250);
+  check('removal restores Fit in and preserves the list', !task().scheduled_at && !task().completed_at && !$('.six-time') && fit(id).textContent === 'Fit in' && location.hash === '#six/tomorrow' && db.dailyReviews[1].focus.join() === ids.slice(2).join());
 }
 
 // Six: the Ivy Lee list. Today and tomorrow are the Daily review's focus rows; yesterday's open leftovers

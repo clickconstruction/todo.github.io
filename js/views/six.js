@@ -15,6 +15,7 @@ import { dayKey } from '../gtd.js';
 import { fieldPreferences, fieldBadge, openFieldPreferences, preferenceButton, taskFields } from '../field-preferences.js';
 import { gainOf } from '../gain.js';
 import { titleHtml } from '../rows.js';
+import { openSchedule } from '../editors/schedule.js';
 import { rowFor } from './daily.js';
 import { openSixPicker } from '../six-picker.js';
 import { hasBuckets, bucketOfCard } from '../buckets.js';
@@ -156,15 +157,26 @@ const drawIfDirty = () => { if (S().dirty && location.hash.startsWith('#six')) a
 // ---------- the screen ----------
 // With day buckets set up, today's rows say which bucket they sit in (the buckets group this same list).
 const bucketChip = (t, which) => { if (which !== 'today' || !hasBuckets()) return ''; const b = bucketOfCard(t.id); return b ? `<span class="chip acc six-bucket" title="Its bucket today">${esc(b.name)}</span>` : ''; };
+function fitButton(t, which, small = false) {
+  const label = t.scheduled_at ? 'Edit time' : 'Fit in';
+  return `<button type="button" class="btn${small ? ' small' : ''}" data-six="fit" data-id="${t.id}" data-fit-day="${keyOf(which)}" aria-haspopup="dialog" aria-label="${label} · ${esc(t.title)}">${label}</button>`;
+}
 function chips(t, carriedIn, which) {
   const out = [];
   const name = projName(t);
   if (bucketChip(t, which)) out.push(bucketChip(t, which));
+  if (t.scheduled_at && isOpen(t)) {
+    const start = new Date(t.scheduled_at);
+    const end = new Date(start.getTime() + (t.scheduled_minutes || 30) * 60000);
+    const date = dayKey(start) === keyOf(which) ? '' : fmtDate(start) + ' · ';
+    const nextDay = dayKey(start) === dayKey(end) ? '' : fmtDate(end) + ' ';
+    out.push(`<span class="chip acc six-time">${esc(date + fmtHM(start) + '–' + nextDay + fmtHM(end))}</span>`);
+  }
   if (name) out.push(`<span class="chip">${esc(name)}</span>`);
   if (t.due_at && isOpen(t)) out.push(`<span class="chip red">${isOverdue(t) ? 'overdue' : new Date(t.due_at) <= endOfDay(dayKey(startOfToday())) ? 'due today' : `due ${esc(fmtDate(t.due_at))}`}</span>`);
   if (t.flagged && isOpen(t)) out.push('<span class="chip">🚩 flagged</span>');
   if (carriedIn) out.push('<span class="chip">from yesterday</span>');
-  if (t.estimate_minutes) out.push(`<span class="chip">${t.estimate_minutes} min</span>`);
+  if (t.estimate_minutes) out.push(`<span class="chip">${t.scheduled_at && isOpen(t) ? 'Est. ' : ''}${t.estimate_minutes} min</span>`);
   return out.join('');
 }
 // The gain is why it ranks where it does: the card's own, Claude's draft (kept with one tap), or its
@@ -199,7 +211,7 @@ function nowCard(t, i, n, carriedIn, check) {
     <div class="six-now-head"><span class="six-label">Now · ${i + 1} of ${n}</span><span class="row-meta">${chips(t, carriedIn, 'today')}</span></div>
     <h2 class="six-now-title" data-task="${t.id}">${titleHtml(t.title)}</h2>
     <div data-six-fields="${t.id}">${sixFields(t, check)}</div>
-    <div class="six-now-btns"><button type="button" class="btn primary" data-six="done" data-id="${t.id}">Done</button><button type="button" class="btn" data-six="bottom" data-id="${t.id}">Not now, to the bottom</button><button type="button" class="btn" data-six="tomorrow" data-id="${t.id}">Tomorrow</button><button type="button" class="btn link" data-task="${t.id}">Edit details</button></div>
+    <div class="six-now-btns"><button type="button" class="btn primary" data-six="done" data-id="${t.id}">Done</button>${fitButton(t, 'today')}<button type="button" class="btn" data-six="bottom" data-id="${t.id}">Not now, to the bottom</button><button type="button" class="btn" data-six="tomorrow" data-id="${t.id}">Tomorrow</button><button type="button" class="btn link" data-task="${t.id}">Edit details</button></div>
   </section>`;
 }
 // A dropped card stays in its place but isn't done: a grey ✕, and a tap brings it back.
@@ -213,7 +225,7 @@ function rowHtml(t, i, n, which, carriedIn, check) {
     <button type="button" class="check ${open ? (isOverdue(t) ? 'overdue' : t.flagged ? 'flagged' : '') : dropped ? 'dropped' : 'done'}" data-six="${open ? 'done' : dropped ? 'undrop' : 'reopen'}" data-id="${t.id}" aria-label="${open ? 'Done' : dropped ? 'Dropped; tap to bring it back' : 'Done; tap to reopen'}">${dropped ? '✕' : '✓'}</button>
     <span class="six-num">${i + 1}</span>
     <div class="row-main" data-task="${t.id}"><div class="row-title">${titleHtml(t.title)}</div><div class="row-meta">${chips(t, carriedIn, which)}${state}</div>${open ? `<div data-six-fields="${t.id}">${sixFields(t, check)}</div>` : ''}</div>
-    ${open ? `<span class="six-ctl"><button type="button" class="six-ib" data-six="up" data-id="${t.id}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button type="button" class="six-ib" data-six="down" data-id="${t.id}" aria-label="Move down" ${i === n - 1 ? 'disabled' : ''}>↓</button><button type="button" class="btn small" data-six="${other}" data-id="${t.id}">${other === 'tomorrow' ? 'Tomorrow' : 'Today'}</button><button type="button" class="six-ib" data-six="remove" data-id="${t.id}" aria-label="Take off the list">×</button></span>` : ''}
+    ${open ? `<span class="six-ctl">${fitButton(t, which, true)}<button type="button" class="six-ib" data-six="up" data-id="${t.id}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button type="button" class="six-ib" data-six="down" data-id="${t.id}" aria-label="Move down" ${i === n - 1 ? 'disabled' : ''}>↓</button><button type="button" class="btn small" data-six="${other}" data-id="${t.id}">${other === 'tomorrow' ? 'Tomorrow' : 'Today'}</button><button type="button" class="six-ib" data-six="remove" data-id="${t.id}" aria-label="Take off the list">×</button></span>` : ''}
   </div>`;
 }
 
@@ -322,6 +334,17 @@ export async function sixAction(el) {
     return;
   }
   if (!t) return;
+  if (a === 'fit') {
+    if (!isOpen(t)) return;
+    // Keep the list and its ranking intact. The scheduler redraws Six after saving or removing a block.
+    const from = location.hash;
+    openSchedule(t, { timeboxDay: el.dataset.fitDay, onDone: () => {
+      if (location.hash === from && document.activeElement === document.body) {
+        $(`[data-six="fit"][data-id="${t.id}"]`)?.focus({ preventScroll: true });
+      }
+    } });
+    return;
+  }
   if (a === 'done' || a === 'reopen') { // the card shows it is on its way while the write runs; it redraws and says so
     const card = el.closest('.six-now, .six-row'); if (card) card.classList.add('six-busy');
     await setCompleted(t, a === 'done');
@@ -359,6 +382,8 @@ export function sixKey(e) {
   if ($('#sheet2') && $('#sheet2').open) return false;
   if (typing() || e.metaKey || e.ctrlKey || e.altKey) return false;
   const press = (sel) => { const b = document.querySelector(sel); if (b && !b.disabled) { e.preventDefault(); b.click(); return true; } return false; };
+  // Let Enter activate the focused button before the global open-item shortcut.
+  if (e.key === 'Enter' && e.target.matches?.('[data-six="fit"]')) return true;
   if (e.key === 'a') return press('[data-six="add"]');
   if (e.key === 'd') return press('.six-now [data-six="done"]');
   if (e.key === 'n') return press('.six-now [data-six="bottom"]');

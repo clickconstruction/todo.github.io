@@ -764,7 +764,7 @@ const pages={
   "value": "Boundaries",
   "title": "How long could you spend getting one slide just right?",
   "why": "You meant to design an exercise. Forty minutes later you’re still choosing a font. Before you start, decide what you want to have in hand and how much time it’s worth.",
-  "here": "In Timeboxing, pick a card and choose “Fit in” to set a start and duration. At the end, look at what you made. Finish, give it more time or decide when to come back. The card stays open until you mark it done.",
+  "here": "In Six or Timeboxing, choose “Fit in” on a card to set a start and duration. At the end, look at what you made. Finish, give it more time or decide when to come back. The card stays open until you mark it done.",
   "cue": "When the deadline is real",
   "skip": "Keep the delivery date. Reaching the end of a timebox can leave the task open.",
   "related": "daily",
