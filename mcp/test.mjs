@@ -2421,7 +2421,12 @@ assert(dl.devices.some((d) => d.device === 'iPhone' && d.service === 'push.examp
   await tool('settings', { action: 'set', planned_time: '08:15' });
   assert(db.user_settings.length === 2 && srow.planned_minutes === 495 && srow.due_minutes === 990 && db.user_settings[1].planned_minutes === undefined, 'settings set: a later save changes only the owner\'s row');
   await tool('settings', { action: 'set', field_preferences: { gain: 'essential' } });
+  assert(fresh.field_label_display === 'words', 'field labels default to Words');
+  const circles = await tool('settings', { action: 'set', field_label_display: 'circles' });
+  assert(circles.field_label_display === 'circles' && circles.field_preferences.gain === 'essential', 'display choice leaves priorities unchanged');
+  assert(await refuse({action: 'set', field_label_display: 'unknown'}, /field_label_display/), 'reject unknown display choices');
   const prefs = await tool('settings', { action: 'set', field_preferences: { due: 'helpful' } });
+  assert(prefs.field_label_display === 'circles' && (await tool('settings', { action: 'set', field_label_display: 'words' })).field_label_display === 'words', 'display choice persists across priority edits and can be reversed');
   assert(prefs.field_preferences.gain === 'essential' && prefs.field_preferences.due === 'helpful' && (await tool('list_inbox', {})).field_preferences.gain === 'essential' && !db.user_settings[1].field_preferences, 'field preferences merge for this account and guide drafts');
   assert(await refuse({ action: 'set', field_preferences: { gain: 'sometimes' } }, /field_preferences/) && await refuse({ action: 'set', field_preferences: { bogus: 'helpful' } }, /field_preferences/) && srow.field_preferences.gain === 'essential', 'bad field names and priorities leave preferences unchanged');
   assert((await tool('settings', { action: 'set', field_preferences: null })).field_preferences.gain === fresh.field_preferences.gain && !Object.keys(srow.field_preferences).length, 'reset field preferences to shared defaults');

@@ -60,7 +60,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, sixTomorrow, sixToday, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, fieldLabels, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, sixTomorrow, sixToday, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -7251,5 +7251,62 @@ async function revitalize(check) {
     $('.fp-dialog')?.close();
     app.settings.field_preferences=prefs;
     app.revitalizeDirty=false;
+  }
+}
+
+// Display is independent of the eleven priorities and never edits a task.
+async function fieldLabels(check) {
+  const { app, db, byId } = await import('/js/state.js');
+  const { saveSettings, loadSettings } = await import('/js/prefs.js');
+  const { fieldBadge } = await import('/js/field-preferences.js');
+  const original = app.settings, saved = app.settingsSaved;
+  const apply = async () => { $('.fp-dialog form').requestSubmit(); await wait(140); };
+  const mode = value => $('.fp-display input[value="' + value + '"]');
+  const gain = () => $('[data-rv-field="gain"] .fp-badge');
+  try {
+    const prefs = { gain: 'essential', notes: 'unnecessary' };
+    await loadSettings();
+    await saveSettings({ field_preferences: prefs }, { quiet: true });
+    const task = byId(db.tasks, 't13');
+    task.gain = '';
+    app.clarify = { currentId: task.id, history: [], skipped: new Set(), counts: {}, done: 0 };
+    await go('#clarify', { classic: false });
+    check('Words is the default', gain()?.textContent.includes('Essential') && !gain().querySelector('.fp-dot'));
+    $('[data-rv=edit][data-key=gain]').click();
+    const edit = () => $('[data-rv-field=gain] textarea');
+    edit().value = 'Unfinished gain';
+    edit().dispatchEvent(new Event('input', { bubbles: true }));
+    gain().click();
+    const before = $('.fp-impact').textContent;
+    mode('circles').click();
+    check('live preview shows three circles without changing gap counts',
+      $$('.fp-head .fp-dot').filter(el=>el.offsetWidth).length === 3 && before === $('.fp-impact').textContent);
+    $('.fp-dialog footer [data-close]').click();
+    check('Cancel preserves words, focus and draft', !$('.fp-dialog') && document.activeElement === gain() &&
+      edit().value === 'Unfinished gain' && !gain().classList.contains('fp-compact'));
+    gain().click(); mode('circles').click(); await apply();
+    await loadSettings();
+    check('display saved separately from priorities', app.settings.field_label_display === 'circles' &&
+      JSON.stringify(app.settings.field_preferences) === JSON.stringify(prefs));
+    check('compact symbol keeps the name, shortcut and draft', !!gain().querySelector('.fp-dot.fp-essential') &&
+      gain().getAttribute('aria-label').includes('Essential') && edit().value === 'Unfinished gain');
+    gain().click();
+    check('circle reopens its highlighted row', !!$('.fp-target[data-pref-row=gain] input:checked') && mode('circles').checked);
+    $('.fp-row input[name=gain][value=helpful]').click();
+    await apply();
+    check('priority changes keep circle mode', !!gain().querySelector('.fp-dot.fp-helpful'));
+    check('compact list reminders still name the field', ['data-six','data-fr','data-fp'].every(action => {
+      const temp = document.createElement('div');
+      temp.innerHTML = fieldBadge({ key:'gain', level:'helpful' },action);
+      return temp.querySelector('button').textContent.includes('Gain') && !!temp.querySelector('.fp-dot');
+    }));
+    gain().click(); $('.fp-dialog [data-defaults]').click();
+    check('restore defaults selects Words', mode('words').checked);
+    await apply();
+    check('Words reapplied', app.settings.field_label_display === 'words' && !$('.fp-compact'));
+  } finally {
+    $('.fp-dialog [data-close]')?.click();
+    app.settings = original; app.settingsSaved = saved;
+    app.clarify = null; app.revitalizeDirty = false;
   }
 }

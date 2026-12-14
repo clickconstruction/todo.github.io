@@ -35,6 +35,7 @@ export function settingsTools() {
   };
   const shape = (s, tagName, placeName) => ({
     time_zone: s.timezone || undefined,
+    field_label_display: s.field_label_display || 'words',
     field_preferences: normalizeFieldPreferences(s.field_preferences),
     due_time: hhmm(s.due_minutes ?? 1020), planned_time: hhmm(s.planned_minutes ?? 540), defer_time: hhmm(s.defer_minutes ?? 0),
     today_tag: tagName || null, distance_from: placeName || null,
@@ -55,6 +56,7 @@ Sidebar views: ${Object.entries(SIDEBAR).map(([g, v]) => `${g}: ${v.join(', ')}`
 The time zone follows their device. API tokens, approved email senders and each device's notifications are set in the app.`,
     inputSchema: { type: 'object', properties: {
       action: { type: 'string', enum: ['get', 'set', 'sidebar', 'sweep_prompt'], default: 'get' },
+      field_label_display: { type: 'string', enum: ['words', 'circles'], description: 'Show field priorities as words (default) or colored circles. Leaves priorities unchanged.' },
       field_preferences: {
         type: ['object', 'null'], description: 'set: change just the listed field priorities. Essential highlights a gap, helpful offers a relevant suggestion, unnecessary suppresses unsolicited prompts. Pass null to restore all defaults. Leaves card data unchanged.',
         properties: Object.fromEntries(fields.map((key) => [key, { type: 'string', enum: levels }])), additionalProperties: false,
@@ -92,6 +94,10 @@ The time zone follows their device. API tokens, approved email senders and each 
 
       if (action === 'set') {
         const body = {};
+        if (a.field_label_display !== undefined) {
+          if (!['words', 'circles'].includes(a.field_label_display)) throw new Error('field_label_display must be words or circles.');
+          body.field_label_display = a.field_label_display;
+        }
         if (a.field_preferences !== undefined) {
           const prefs = a.field_preferences;
           if (prefs !== null && (typeof prefs !== 'object' || Array.isArray(prefs) || !Object.keys(prefs).length)) throw new Error('Pass field_preferences as a map of field names to priorities, or null to restore defaults.');

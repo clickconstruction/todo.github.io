@@ -33,12 +33,19 @@ export function preferenceButton(action) {
   return `<button type="button" class="link-btn fp-button" ${action}="preferences" aria-haspopup="dialog">Field preferences</button>`;
 }
 
+const circleMode = () => app.settings?.field_label_display === 'circles';
+const marks = { essential: '!', helpful: '•', unnecessary: '−' };
+const circle = level => `<span class="fp-dot fp-${level}" aria-hidden="true">${marks[level]}</span>`;
+
 export function fieldBadge({ key, level }, action, withLabel = true) {
   const name = FIELD_LABELS[key];
   const label = FIELD_LEVELS[level];
-  return `<button type="button" class="fp-badge fp-${level}" ${action}="preferences" data-key="${key}" aria-haspopup="dialog"
-    title="Open Field preferences for ${name}" aria-label="${label} · Open Field preferences for ${name}">${withLabel ? name + ' · ' : ''}${label}
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 5h3m4 0h5M2 11h6m4 0h2"/><circle cx="7" cy="5" r="2"/><circle cx="10" cy="11" r="2"/></svg></button>`;
+  const description = `${label} · Open Field preferences for ${name}`;
+  const compact = circleMode();
+  return `<button type="button" class="fp-badge fp-${level}${compact ? ' fp-compact' : ''}" ${action}="preferences" data-key="${key}" aria-haspopup="dialog"
+    title="${description}" aria-label="${description}">${compact
+      ? circle(level) + (withLabel ? name : '')
+      : `${withLabel ? name + ' · ' : ''}${label} <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 5h3m4 0h5M2 11h6m4 0h2"/><circle cx="7" cy="5" r="2"/><circle cx="10" cy="11" r="2"/></svg>`}</button>`;
 }
 
 function preferenceRow(key, current, target) {
@@ -57,16 +64,27 @@ export function openFieldPreferences(key = null, onSaved = () => {}, origin = do
     if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) scroll.push([node, node.scrollLeft, node.scrollTop]);
   }
   const current = fieldPreferences();
+  const display = circleMode() ? 'circles' : 'words';
   const dlg = document.createElement('dialog');
   dlg.className = 'fp-dialog';
   dlg.setAttribute('aria-labelledby', 'fp-title');
   dlg.innerHTML = `<form>
     <header><h2 id="fp-title">Field preferences</h2><button class="icon-btn" type="button" data-close aria-label="Close field preferences">×</button></header>
     <div class="fp-scroll">
-      <p>Choose what to flag in Process Inbox, Six and Full Review.</p>
-      <p><b>Essential</b> puts a card with a missing field in Full Review’s “Needs attention” list. <b>Helpful</b> offers an optional tip. You can skip either on a card.</p>
-      <p><b>Unnecessary</b> turns off suggestions. You can still edit the field.</p>
-      <div class="fp-head"><b>Field</b><b>Essential</b><b>Helpful</b><b>Unnecessary</b></div>
+      <div class="fp-display">
+        <b id="fp-display-title">Field labels</b>
+        <div role="radiogroup" aria-labelledby="fp-display-title">
+          <label><input type="radio" name="display" value="words" ${display === 'words' ? 'checked' : ''}><span>Words</span></label>
+          <label><input type="radio" name="display" value="circles" ${display === 'circles' ? 'checked' : ''}><span>Circles</span></label>
+        </div>
+      </div>
+      <p>Applies to Process Inbox, Six, Full Review and the card editor.</p>
+      <p class="fp-guide">${circle('essential')}<span><b>Essential</b> puts a card in “Needs attention” in Full Review when this field is missing.</span></p>
+      <p class="fp-guide">${circle('helpful')}<span><b>Helpful</b> gives you an optional tip.</span></p>
+      <p class="fp-guide">${circle('unnecessary')}<span><b>Unnecessary</b> turns off suggestions. You can still edit the field.</span></p>
+      <p>You can skip Essential and Helpful fields on individual cards.</p>
+      <div class="fp-head"><b>Field</b>${Object.entries(FIELD_LEVELS).map(([level, label]) =>
+        `<b title="${label}">${circle(level)}<span class="fp-word">${label}</span></b>`).join('')}</div>
       ${Object.keys(current).map(k => preferenceRow(k, current, key)).join('')}
       <p>Steps apply to outcomes. Saving needs a title. Filing in Process Inbox needs a project or tag, plus a person if you’re waiting for someone.</p>
     </div>
@@ -79,11 +97,14 @@ export function openFieldPreferences(key = null, onSaved = () => {}, origin = do
   document.body.append(dlg);
   const form = dlg.querySelector('form');
   const output = dlg.querySelector('.fp-impact');
-  const draft = () => Object.fromEntries(new FormData(form));
+  const draft = () => {
+    const { display, ...priorities } = Object.fromEntries(new FormData(form));
+    return { display, priorities };
+  };
   const tasks = db.tasks.filter(isOpen);
   const gaps = taskFields();
   function impact() {
-    const next = draft();
+    const { priorities: next } = draft();
     const count = tasks.filter(t => gaps(t, next).some(g => g.level === 'essential')).length;
     output.textContent = `${count} of ${tasks.length} open cards ${count === 1 ? 'needs' : 'need'} an essential field`;
   }
@@ -101,8 +122,9 @@ export function openFieldPreferences(key = null, onSaved = () => {}, origin = do
   let outside = false;
   dlg.onpointerdown = e => { outside = e.target === dlg; };
   dlg.onclick = e => { if (outside && e.target === dlg) close(); };
-  form.onchange = impact;
+  form.onchange = e => { if (e.target.name !== 'display') impact(); };
   form.querySelector('[data-defaults]').onclick = () => {
+    form.elements.namedItem('display').value = 'words';
     for (const [k, v] of Object.entries(FIELD_DEFAULTS)) form.elements.namedItem(k).value = v;
     impact();
   };
@@ -114,7 +136,11 @@ export function openFieldPreferences(key = null, onSaved = () => {}, origin = do
     form.querySelectorAll('button,input').forEach(b => { b.disabled = true; });
     output.textContent = 'Saving…';
     try {
-      await saveSettings({ field_preferences: next }, { quiet: true });
+      // A display-only edit must leave every field priority untouched.
+      const changes = {};
+      if (next.display !== display) changes.field_label_display = next.display;
+      if (Object.keys(current).some(k => next.priorities[k] !== current[k])) changes.field_preferences = next.priorities;
+      if (Object.keys(changes).length) await saveSettings(changes, { quiet: true });
     } catch {
       form.querySelectorAll('button,input').forEach(b => { b.disabled = false; });
       output.textContent = 'Couldn’t save preferences. Try again.';
