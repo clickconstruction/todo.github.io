@@ -117,6 +117,9 @@
 .rv-stage .rv-value{white-space:normal}
 .rv-stage .rv-value>.rv-content,.rv-idea>div,.rv-staged{white-space:pre-wrap}
 .rv-stage .rv-content{max-height:170px;overflow:auto}
+.rv-original{white-space:pre-wrap;border-left:2px solid var(--line);padding-left:10px;margin:2px 0 10px}
+.rv-content small{display:block}
+[data-rv-card] .rv-append:not(.fp-badge){padding-inline:0;margin-top:3px}
 /* On phones keep Capture next to Search, clear of the right-hand Use controls. */
 @media(max-width:899px){
   #view:has(.rv-stage) ~ #fab{position:absolute;top:calc(env(safe-area-inset-top) + 14px);right:64px;width:40px;height:40px;font-size:24px;box-shadow:none}

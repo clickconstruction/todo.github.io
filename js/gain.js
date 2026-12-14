@@ -35,9 +35,9 @@ export function placeFor({ title = '', gain = '' }, { projects = [], goals = [],
 
 // The gain to show for an action: its own, else its project's purpose (inherited).
 export function gainOf(t, projects = []) {
-  if (t.gain) return { text: t.gain, own: true, suggested: t.gain_by === 'agent' };
-  const p = t.project_id && projects.find((x) => x.id === t.project_id);
-  return p && p.purpose ? { text: p.purpose, own: false, project: p.name } : null;
+  if (t.gain?.trim()) return { text: t.gain, own: true, suggested: t.gain_by === 'agent' };
+  const p = t.project_id && (projects instanceof Map ? projects.get(t.project_id) : projects.find((x) => x.id === t.project_id));
+  return p && p.purpose?.trim() ? { text: p.purpose, own: false, project: p.name } : null;
 }
 
 // A gainless item skipped in Clarify this often is offered Someday or Drop.

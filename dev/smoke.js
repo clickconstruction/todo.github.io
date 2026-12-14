@@ -60,7 +60,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, fieldLabels, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, sixTomorrow, sixToday, sixCarryTimeboxes, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, appendAndGain, fieldLabels, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, sixTomorrow, sixToday, sixCarryTimeboxes, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -2666,7 +2666,7 @@ async function fullReview(check) {
   const newNotes = 'Send the letter about the land.\nTom signs and returns it.\n\nEvery January.';
   Object.assign(cur, { suggestion: { decision: 'keep', title: 'Send to Tom once a year', task_notes: newNotes, at: new Date().toISOString() }, updated_at: new Date().toISOString() });
   await until(() => !!$('.sg-bar .sg-notes'));
-  check('suggested notes on the bar: the whole text, line breaks kept, easy to copy', $('.sg-bar .sg-notes').textContent === newNotes && getComputedStyle($('.sg-bar .sg-notes')).whiteSpace === 'pre-wrap' && getComputedStyle($('.sg-bar .sg-notes')).userSelect === 'text' && has('.sg-bar', 'send to tom once a year'));
+  check('suggested notes on the bar: the whole text, line breaks kept, easy to copy', $('.sg-bar .sg-notes').textContent === newNotes && getComputedStyle($('.sg-bar .sg-notes')).whiteSpace === 'pre-wrap' && (getComputedStyle($('.sg-bar .sg-notes')).userSelect ?? getComputedStyle($('.sg-bar .sg-notes')).webkitUserSelect) === 'text' && has('.sg-bar', 'send to tom once a year'));
   check('a Notes row: where they go, how much there is, open when short', has('.sg-bar', 'notes: 4 lines', `${newNotes.length} characters`, 'this card’s notes', oldNotes ? 'replaces the notes it has' : 'it has no notes now') && $('.sg-bar .sg-notes-d').open && !!$('.sg-bar [data-fr="copy-notes"]'));
   check('nothing changed yet (notes)', (fw.notes || '') === oldNotes);
   key('Enter'); await until(() => has(undefined, 'group · 14 actions'));
@@ -2692,6 +2692,23 @@ async function fullReview(check) {
   check('Submit put the long notes on the action', fw.notes === longNotes);
   key('u'); await until(() => !!$('.sg-bar') && has(undefined, 'update my will'));
   check('Undo put the notes it had back (long)', fw.notes === 'The old text from the import.\nSecond old line.');
+  const beforeAppend = fw.notes;
+  const combinedNotes = beforeAppend + '\n\n' + longNotes;
+  $('[data-fr="append-notes"]').click(); await wait(80);
+  check('Append previews combined notes without changing the task or suggestion', fw.notes===beforeAppend && cur.suggestion.task_notes===longNotes &&
+    $('.sg-bar .sg-notes').textContent===combinedNotes && has('.sg-bar','replace instead'));
+  $('[data-fr="append-notes"]').click(); await wait(80);
+  check('Replace instead restores the original preview', $('.sg-bar .sg-notes').textContent===longNotes);
+  $('[data-fr="append-notes"]').click(); await wait(80);
+  $('[data-fr="submit"]').click(); await until(() => !app.fr.busy && has(undefined,'group · 14 actions'));
+  check('Submit saves combined notes', fw.notes===combinedNotes);
+  key('u'); await until(() => !!$('.sg-bar') && has(undefined,'update my will'));
+  check('Undo after append restores existing notes', fw.notes===beforeAppend);
+  Object.assign(cur, { suggestion:{decision:'keep', task_notes:'Z'.repeat(5999)}, updated_at:new Date().toISOString() });
+  await until(() => !!$('[data-fr=append-notes]'));
+  $('[data-fr=append-notes]').click(); await wait(60);
+  $('[data-fr=submit]').click(); await wait(80);
+  check('Full Review refuses to truncate combined notes', has('.sg-bar','too long for submit') && fw.notes===beforeAppend && cur.status==='pending');
   $('[data-fr="dismiss"]').click(); await until(() => !$('.sg-bar'));
   fw.notes = oldNotes;
   // A folder in a suggestion: shown on the bar; Submit sets it (card shows it with 📂); Undo clears it.
@@ -3147,6 +3164,16 @@ async function gains(check) {
   check('Claude’s suggestion is marked in the row', !!$('[data-task="tgS"] [aria-label="Assistant suggestion"]'));
   $('[data-task="tgI"] .row-title').click(); await wait(150);
   check('no gain of its own: shows the project’s', has('#sheet .gain-inherit', 'trailers and trucks ready'));
+  const prefsBefore = app.settings.field_preferences;
+  app.settings.field_preferences = { gain:'essential' };
+  const projectSelect = $('#sheet [name=project_id]');
+  const select = value => { projectSelect.value=value; projectSelect.dispatchEvent(new Event('input',{bubbles:true})); };
+  select('');
+  check('editor restores the Essential prompt when detached', $('#sheet .gain-inherit').hidden && !!$('#sheet [data-fp][data-key=gain]'));
+  select('pgF');
+  check('editor accepts project gain without copying into the text area', !$('#sheet .gain-inherit').hidden &&
+    !$('#sheet [data-fp][data-key=gain]') && !$('#sheet [name=gain]').value);
+  app.settings.field_preferences = prefsBefore;
   $('#sheet [data-cancel]').click(); await wait(50);
   $('[data-task="tgS"] .row-title').click(); await wait(150);
   $('#sheet [data-gain-keep]').click(); $('#editor').requestSubmit(); await until(() => T().tasks.find((t) => t.id === 'tgS').gain_by === null);
@@ -7305,6 +7332,65 @@ async function revitalize(check) {
 }
 
 // Display is independent of the eleven priorities and never edits a task.
+async function appendAndGain(check) {
+  const { app, db, sb, run, syncRow, byId } = await import('/js/state.js');
+  const { taskFields } = await import('/js/field-preferences.js');
+  const { gainOf } = await import('/js/gain.js');
+  const { appendNotes, noteAddition } = await import('/js/notes.js');
+  const prefs = app.settings.field_preferences, project = byId(db.projects, 'p1');
+  const notes = '  Floor plan\nhttps://example.org/lighting  ', extra = 'Check the north aisle.';
+  const card = byId(db.tasks,'t13');
+  const suggestion = { decision:'next_action', project_id:project.id, by:'agent', at:new Date().toISOString(),
+    revision:{ notes:notes.trim()+'\n'+extra } };
+  const [row] = await run(sb.from('tasks').update({ notes, suggestion }).eq('id',card.id).select());
+  syncRow('tasks',card,row);
+  project.purpose = 'Lower energy costs';
+  const rv = (cmd,k) => $(`[data-rv="${cmd}"]${k?'[data-key="'+k+'"]':''}`);
+  const press = async (cmd,k) => { rv(cmd,k).click(); await wait(65); };
+  const entry = () => $('[data-rv-input]');
+  const type = v => { entry().value=v; entry().dispatchEvent(new Event('input',{bubbles:true})); };
+  try {
+    app.settings.field_preferences = { gain:'essential', notes:'helpful', project:'helpful' };
+    await go('#clarify',{classic:false});
+    check('a suggested project cannot satisfy Gain until staged', !!rv('preferences','gain'));
+    await press('use','project');
+    check('project gain shown with source, no gap or copied gain', has('[data-rv-field=gain]','lower energy costs','click plumbing') &&
+      !rv('preferences','gain') && !rv('revert','gain') && !card.gain);
+    await press('edit','gain'); type('Custom gain'); await press('stage','gain');
+    check('specific gain overrides project purpose', has('[data-rv-field=gain]','Custom gain') && !has('[data-rv-field=gain]','lower energy costs'));
+    await press('revert','gain'); await press('revert','project');
+    check('removing a project rechecks the gap', !!rv('preferences','gain'));
+    await press('use','project');
+    await press('append','notes');
+    check('only new content is offered once, with the existing note intact', entry().value===extra && $('.rv-original').textContent===notes);
+    type(''); await press('stage','notes');
+    check('blank additions leave the editor open', !!entry() && !!text('.rv-error') && card.notes===notes);
+    await press('cancel','notes');
+    check('cancel preserves the proposal', !!rv('use','notes') && !rv('revert','notes'));
+    await press('append','notes'); type(extra+'\nAsk for access.'); await press('stage','notes');
+    const combined=notes+'\n\n'+extra+'\nAsk for access.';
+    await press('review');
+    check('preview contains both parts without writing', $$('.rv-diff .rv-staged').some(el=>el.textContent.endsWith(combined)) && card.notes===notes);
+    await press('apply');
+    check('append applies only selected values and leaves project gain inherited', card.notes===combined && card.project_id===project.id && !card.gain && card.in_inbox);
+    const gap = taskFields();
+    const needs = (t,level) => gap({...t,card_intent:'outcome'}, {gain:level}).some(g=>g.key==='gain');
+    check('review and editor accept inherited gains for either priority', !needs(card,'essential') && !needs(card,'helpful'));
+    check('card overrides the project in lists', gainOf({...card,gain:'Mine'},db.projects).own);
+    project.purpose='   ';
+    check('a blank purpose leaves the gap open', needs(card,'essential') && needs(card,'helpful'));
+    $('[data-clarify=undo]').click(); await wait(160);
+    check('undo restores notes and the staged preview', card.notes===notes && !card.project_id && !!rv('revert','notes'));
+    await press('revert','notes'); await press('dismiss','notes'); await press('append','notes');
+    check('manual append works without a visible proposal', entry().value==='' && $('.rv-original').textContent===notes);
+    type('Manual note'); await press('stage','notes');
+    check('manual append preserves old whitespace', $('[data-rv-field=notes] .rv-staged').textContent.endsWith(notes+'\n\nManual note'));
+    check('avoid extra separators or repeated context', appendNotes('Old\n\n','New')==='Old\n\nNew' && noteAddition('Old','New\nOld')==='New');
+  } finally {
+    app.settings.field_preferences=prefs; app.clarify=null; app.revitalizeDirty=false;
+  }
+}
+
 async function fieldLabels(check) {
   const { app, db, byId } = await import('/js/state.js');
   const { saveSettings, loadSettings } = await import('/js/prefs.js');

@@ -27,7 +27,7 @@ import { folderFieldHtml, sourceButton } from '../folders.js';
 import { openSchedule, addToGoogle, addToApple, scheduledLabel } from './schedule.js';
 import { openDelegate, openTickle, openContact } from './gtd.js';
 import { gainFieldHtml, wireGainField, offerPlacement } from './gainField.js';
-import { splitGain } from '../gain.js';
+import { gainOf, splitGain } from '../gain.js';
 import { dailyFieldHtml, wireDailyField } from '../dailies.js';
 
 // Waiting on someone (with a follow-up day), or something to discuss with them (Agenda).
@@ -223,7 +223,11 @@ function wireFieldHints(form, task, selectedTags, onChange) {
       planned_at: el.planned_at.value, due_at: el.due_at.value, waiting_on: el.waiting_on.value,
       follow_up_at: el.waiting_on.value && el.follow_up_at.value,
     }, prefs, selectedTags());
-    el.gain.placeholder = prefs.gain === 'unnecessary' || skips.has('gain') ? '' : gainPlaceholder;
+    const inherited = !el.gain.value.trim() && gainOf({ project_id: el.project_id.value }, db.projects);
+    const source = form.querySelector('.gain-inherit');
+    source.hidden = !inherited;
+    source.querySelector('.gain-text').textContent = inherited?.text || '';
+    el.gain.placeholder = inherited ? 'Add a card-specific gain' : prefs.gain === 'unnecessary' || skips.has('gain') ? '' : gainPlaceholder;
     if (stepTip) stepTip.hidden = prefs.steps === 'unnecessary' || skips.has('steps');
     for (const [key, slot] of Object.entries(slots)) {
       const gap = gaps.find(g => g.key === key);

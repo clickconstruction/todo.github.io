@@ -16,7 +16,7 @@ import { attachmentsFor, signedUrl } from '../editors/attachField.js';
 import { ENERGY, isTickled, returnedFromTickler, suggestFor, makeSomeday, fileToReference, topics, saveReference, dayKey, somedayCategories, delegate, tickle, archiveContact } from '../gtd.js';
 import { openDelegate, openTickle } from '../editors/gtd.js';
 import { openReview } from './weekly.js';
-import { isWeak } from '../gain.js';
+import { gainOf, isWeak } from '../gain.js';
 import { copyWithPairing, PAIR_MINUTES } from '../pairing.js';
 import { hasRevision, pendingSuggestion, suggestionWords, DRAFT_PROMPT } from '../inbox-suggestion.js';
 // Revitalize is the default. [data-clarify="classic"] switches to the original
@@ -204,6 +204,7 @@ const progressBar = (n, total) => `<div class="cl-progress" role="progressbar" a
 const WHEN = () => [['', 'No date'], [dayKey(startOfToday()), 'Today'], [dayKey(addDays(startOfToday(), 1)), 'Tomorrow']];
 
 function itemCard(t, revitalizing = false) {
+  const inherited = !revitalizing && !t.gain?.trim() && gainOf(t, db.projects);
   const files = attachmentsFor('task_id', t.id).length;
   const meta = [`Captured ${esc(fmtDate(t.created_at))}`, returnedFromTickler(t) && '📆 from the tickler', files && `📎 ${files}`].filter(Boolean).join(' · ');
   const pics = attachmentsFor('task_id', t.id).filter((a) => a.mime.startsWith('image/')).slice(0, 4);
@@ -211,11 +212,12 @@ function itemCard(t, revitalizing = false) {
     ${pics.length ? `<div class="cl-pics">${pics.map((a) => `<img class="cl-thumb" data-cl-thumb="${esc(a.path)}" alt="${esc(a.name)}">`).join('')}</div>` : ''}
     ${t.notes ? `<p class="cl-notes">${esc(t.notes.slice(0, 400))}${t.notes.length > 400 ? '…' : ''}</p>` : ''}
     ${revitalizing ? '' : `<label class="gain-card cl-gain-row"><span class="gain-label"><span aria-hidden="true">✦</span> What do I gain?</span>
-      <input type="text" data-cl-gain="${t.id}" value="${esc(t.gain || '')}" maxlength="500" placeholder="Say it in one line, or skip" autocomplete="off"></label>
+      <input type="text" data-cl-gain="${t.id}" value="${esc(t.gain || '')}" maxlength="500" placeholder="${inherited ? 'Add a card-specific gain' : 'Say it in one line, or skip'}" autocomplete="off"></label>
+    ${inherited ? `<p class="hint">From ${esc(inherited.project)} · ${esc(inherited.text)}</p>` : ''}
     ${t.gain_by === 'agent' ? '<span class="chip sug" role="img" aria-label="Assistant suggestion" title="Assistant suggestion">✦</span>' : ''}
     `}
     <div class="cl-acts"><button type="button" class="btn small" data-task="${t.id}">Edit details</button>${sourceButton(t.source_link)}<button type="button" class="btn small" data-clarify="ask" title="Copy this item to paste into a chat (c). C offers the usual asks.">Ask assistant…<kbd>c</kbd></button></div></div>
-    ${!revitalizing && isWeak(t) ? `<div class="gain-weak cl-gain"><p>No gain written, and you’ve skipped this ${t.clarify_skips} times.</p>
+    ${!revitalizing && !inherited && !t.field_skips?.includes('gain') && app.settings?.field_preferences?.gain !== 'unnecessary' && isWeak(t) ? `<div class="gain-weak cl-gain"><p>No gain written, and you’ve skipped this ${t.clarify_skips} times.</p>
       <div class="st-btns"><button class="btn small" data-cl-gain-focus>Add a gain</button><button class="btn small" data-clarify="someday">Someday</button><button class="btn small" data-clarify="trash">Drop</button></div></div>` : ''}`;
 }
 

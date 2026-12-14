@@ -1,4 +1,5 @@
 import { app, db, byId, tagsFor, taskSort, isOpen } from '../state.js';
+import { gainOf } from '../gain.js';
 import { pendingSuggestion } from '../inbox-suggestion.js';
 import { dayKey, ENERGY } from '../gtd.js';
 import { atDefaultTime } from '../dates.js';
@@ -86,6 +87,8 @@ export function validateSteps(rows,c,selectedTitle=c.draft.title) {
   }
   return '';
 }
+// Resolve from the staged project without copying its purpose into a card field.
+export const cardGain = card => gainOf({ gain:card.gain, project_id:card.project },db.projects);
 export function proposals(c,policy,similar) {
   const a=c.agent || {}, r=a.revision || {}, ideas={}, labels={};
   const put=(k,v,label='Assistant draft')=>{
@@ -105,7 +108,7 @@ export function proposals(c,policy,similar) {
   if(c.intent==='outcome'||(c.intent==='delegate'&&r.steps?.length)){
     const local=refinement(c.card.title,c.goal);
     if(c.goal!=null){
-      if(!c.card.gain)put('gain',local.gain,'Local suggestion');
+      if(!cardGain(c.draft))put('gain',local.gain,'Local suggestion');
       put('title',local.title,'Local suggestion');
     }
     const fromAgent=Array.isArray(r.steps)&&r.steps.length>0;

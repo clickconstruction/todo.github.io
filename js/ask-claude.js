@@ -58,6 +58,7 @@ export function askPrompt(t, askKey = 'card', where = whereAmI()) {
   facts.push(`Captured ${fmtDate(t.created_at)}`);
   const lines = [`Help me with this card in Todo Tooling: “${t.title}”`, `Where I am: ${where}. Card: ${location.origin}${location.pathname}#task/${t.id} (id ${t.id}).`, facts.join(' · ')];
   if (t.gain) lines.push(`What I gain: ${t.gain}${t.gain_by === 'agent' ? ' (an assistant suggested this, I haven’t kept it yet)' : ''}`);
+  else if (p?.purpose?.trim()) lines.push(`Gain from the project: ${p.purpose}`);
   if (t.gain_cost) lines.push(`If I don’t: ${t.gain_cost}`);
   if (t.notes) lines.push(`Notes:\n${t.notes}`);
   const steps = stepsOf(t).filter(isOpen);

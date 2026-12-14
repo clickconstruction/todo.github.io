@@ -1,4 +1,5 @@
 import { app, db, isOpen, tagIndex, toast } from './state.js';
+import { gainOf } from './gain.js';
 import { saveSettings } from './prefs.js';
 import { FIELD_DEFAULTS, FIELD_LABELS, FIELD_LEVELS, fieldGaps, normalizeFieldPreferences, taskIntent } from './field-policy.js';
 
@@ -12,6 +13,7 @@ export const fieldPreferences = () => normalizeFieldPreferences(app.settings?.fi
 // A Full Review can include thousands of cards. Index links and open steps once per sweep.
 export function taskFields() {
   const tags = tagIndex().byTask;
+  const projects = new Map(db.projects.map(p => [p.id, p]));
   const parents = new Set();
   const ready = new Set();
   const open = new Set(db.tasks.filter(isOpen).map(t => t.id));
@@ -23,7 +25,7 @@ export function taskFields() {
   }
   const prefs = fieldPreferences();
   return (t, policy = prefs, tagIds = tags.get(t.id)) => fieldGaps({
-    title: t.title, gain: t.gain, notes: t.notes, steps: ready.has(t.id),
+    title: t.title, gain: gainOf(t, projects)?.text, notes: t.notes, steps: ready.has(t.id),
     tags: tagIds, project: t.project_id, duration: t.estimate_minutes, planned: t.planned_at,
     due: t.due_at, person: t.waiting_on, follow: t.follow_up_at, skip: t.field_skips,
   }, taskIntent(t, parents.has(t.id)), policy);
@@ -86,7 +88,7 @@ export function openFieldPreferences(key = null, onSaved = () => {}, origin = do
       <div class="fp-head"><b>Field</b>${Object.entries(FIELD_LEVELS).map(([level, label]) =>
         `<b title="${label}">${circle(level)}<span class="fp-word">${label}</span></b>`).join('')}</div>
       ${Object.keys(current).map(k => preferenceRow(k, current, key)).join('')}
-      <p>Steps apply to outcomes. Saving needs a title. Filing in Process Inbox needs a project or tag, plus a person if you’re waiting for someone.</p>
+      <p>A project’s gain counts unless the card has its own. Steps apply to outcomes. Saving needs a title. Filing in Process Inbox needs a project or tag, plus a person if you’re waiting for someone.</p>
     </div>
     <footer><span class="fp-impact" role="status"></span>
       <button class="link-btn" type="button" data-defaults>Restore defaults</button>

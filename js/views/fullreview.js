@@ -6,6 +6,8 @@
 // running, Claude keeps a suggestion waiting on each of the next cards, so a card has one when you reach it.
 // The card's rows (title, Gain, Project, When, Tags, Notes) edit in place: click one and it becomes that
 // field's own editor, Save writes just that field, Esc puts it back.
+import { appendNotes, noteAddition } from '../notes.js';
+import { gainOf } from '../gain.js';
 import { FIELD_LABELS } from '../field-policy.js';
 import { fieldBadge, openFieldPreferences, preferenceButton, taskFields } from '../field-preferences.js';
 import { describeDaily, isDaily, isWeekly, isMonthly, isQuarterly, isYearly, summary as dailySummary, dailyPreview } from '../dailies.js';
@@ -434,11 +436,32 @@ function suggestionBar(it, t) {
 const sizeOf = (text) => { const l = text.split('\n').length; return `${n(l)} line${l === 1 ? '' : 's'} · ${n(text.length)} characters`; };
 const firstLine = (text, max = 70) => { const l = (text.split('\n').find((x) => x.trim()) || '').trim(); return l.length > max ? `${l.slice(0, max)}…` : l; };
 const notesAreShort = (text) => text.length <= 600 && text.split('\n').length <= 12;
-function notesRow(it, text, old) {
+// Keep the choice local until Submit. Copy, Edit and Submit use the same preview.
+function notesChoice(it, proposed, old) {
+  const choice = F().appendNotes;
+  const append = !!(choice && choice.id === it.id && choice.proposed === proposed);
+  const combined = appendNotes(old, noteAddition(old, proposed));
+  return { append, combined, text: append ? combined : proposed };
+}
+function previewSuggestion(it) {
+  const s = pending(it);
+  if (!s?.task_notes) return s;
+  const old = byId(db.tasks, it.task_id)?.notes || '';
+  return { ...s, task_notes: notesChoice(it, s.task_notes, old).text };
+}
+function notesRow(it, proposed, old) {
   const f = F();
+  const { append, combined, text } = notesChoice(it, proposed, old);
+  const choice = old.trim() && (append || combined !== proposed)
+    ? `<button class="link-btn sg-copy" data-fr="append-notes">${append ? 'Replace instead' : 'Append to notes'}</button>` : '';
+  const keeps = append || (old.trim() && proposed.startsWith(old));
+  let impact = old ? `Replaces the notes it has (${sizeOf(old)}): <span class="sg-old">${esc(firstLine(old))}</span>` : 'It has no notes now.';
+  if (keeps) impact = 'Keeps the current notes and adds the new text below.';
+  if (append && text.length > 6000) impact = 'Too long for Submit. Copy the combined notes and edit the card directly.';
   const open = f.notesOpen && f.notesOpen.id === it.id ? f.notesOpen.open : notesAreShort(text);
   return `Notes: <b>${sizeOf(text)}</b> <span class="hint">→ this card’s Notes</span> <button class="link-btn sg-copy" data-fr="copy-notes">⧉ Copy</button>
-    <span class="sg-replaces hint">${old ? `Replaces the notes it has (${sizeOf(old)}): <span class="sg-old">${esc(firstLine(old))}</span>` : 'It has no notes now.'}</span>
+    ${choice}
+    <span class="sg-replaces hint">${impact}</span>
     <details class="sg-notes-d" ${open ? 'open' : ''}><summary data-fr="notes-toggle"><span class="sg-notes-show">Show the text</span><span class="sg-notes-hide">Hide the text</span><span class="sg-prev"> · ${esc(firstLine(text))}</span></summary><span class="sg-notes">${linkify(text)}</span></details>`;
 }
 
@@ -516,6 +539,7 @@ function taskCard(it) {
   const t = byId(db.tasks, it.task_id);
   if (!t) return '<div class="fr-card"><p class="hint">This action isn’t loaded (it may be closed).</p></div>';
   const p = t.project_id && byId(db.projects, t.project_id);
+  const gain = gainOf(t, db.projects);
   const why = it.priority ? priorityReason(t, p) : '';
   const tags = tagsFor(t.id).filter((g) => !/^someday/i.test(g.name));
   // A row you can edit in place (a step's project follows its parent, so that one stays as it is).
@@ -530,7 +554,7 @@ function taskCard(it) {
     <div class="fr-meta">${why ? `<span class="chip fr-why">★ ${esc(why)}</span>` : ''}<span>${esc(added(t))}</span>${t.in_inbox ? '<span>Inbox</span>' : ''}${isOpen(t) ? '' : '<span class="chip">closed</span>'}</div>
     <h2 class="fr-title"><span class="fr-editable" ${editableAttrs('title')}>${mark(it, 'title', titleHtml(t.title))}</span>${!firstUrl(t.title) && taskLink(t) ? `<a class="fr-link" href="${esc(taskLink(t))}" target="_blank" rel="noopener" title="Open ${esc(linkHost(taskLink(t)))}">↗ ${esc(linkHost(taskLink(t)))}</a>` : ''}</h2>
     ${flags('other')}
-    ${row('Gain', 'gain', t.gain ? `<span class="gain-text">${esc(t.gain)}</span>${t.gain_by === 'agent' ? ' <span class="chip sug" role="img" aria-label="Assistant suggestion" title="Assistant suggestion">✦</span>' : ''}` : '<span class="hint">none</span>', true)}
+    ${row('Gain', 'gain', gain ? `<span class="gain-text">${esc(gain.text)}</span>${!gain.own ? ` <span class="hint">· from ${esc(gain.project)}</span>` : gain.suggested ? ' <span class="chip sug" role="img" aria-label="Assistant suggestion" title="Assistant suggestion">✦</span>' : ''}` : '<span class="hint">none</span>', true)}
     ${row('Project', 'project', p ? esc(p.name) : '<span class="hint">none</span>', true)}
     ${row('When', 'dates', [t.planned_at && `planned ${esc(fmtDate(t.planned_at))}`, t.due_at && `due ${esc(fmtDate(t.due_at))}`, t.defer_at && `from ${esc(fmtDate(t.defer_at))}`].filter(Boolean).join(' · ') || '<span class="hint">no dates</span>', true)}
     ${row('Tags', 'tags', tags.length ? tags.map((g) => `<span class="chip">${esc(tagLabel(g))}</span>`).join(' ') : '<span class="hint">none</span>', true)}
@@ -795,6 +819,17 @@ export async function fullReviewAction(el, e) {
   if (f.peek && a === 'decide') { if (f.busy) return; f.busy = true; try { await redecide(el); } finally { f.busy = false; } return; }
   if (a === 'edit-field') { openFieldEditor(el); return; } // a row edits in place on the current card and on one you look back at
   if (f.peek && a !== 'undo') return;
+  if (a === 'append-notes') {
+    const cur = s && f.byId.get(s.current_item);
+    const proposed = cur && pending(cur)?.task_notes;
+    if (!proposed || f.busy) return;
+    const old = byId(db.tasks, cur.task_id)?.notes || '';
+    f.appendNotes = notesChoice(cur, proposed, old).append ? null : { id: cur.id, proposed };
+    f.notesOpen = { id: cur.id, open: true };
+    app.render();
+    $('[data-fr="append-notes"]')?.focus({ preventScroll: true });
+    return;
+  }
   if (a === 'notes-toggle') { // remembered for this card, so a live update doesn't fold it back
     const cur = s && f.byId.get(s.current_item);
     const d = el.closest('details');
@@ -803,7 +838,7 @@ export async function fullReviewAction(el, e) {
   }
   if (a === 'copy-notes') {
     const cur = s && f.byId.get(s.current_item);
-    const sug = cur && pending(cur);
+    const sug = cur && previewSuggestion(cur);
     if (!sug || !sug.task_notes) return;
     try { await navigator.clipboard.writeText(sug.task_notes); toast('Notes copied'); } catch {
       // No clipboard here: open the text and select it, ready for ⌘C.
@@ -836,8 +871,9 @@ export async function fullReviewAction(el, e) {
   }
   if (a === 'dismiss' || a === 'edit-suggestion') {
     const cur = s && f.byId.get(s.current_item);
-    if (!cur) return;
-    const sug = pending(cur);
+    if (!cur || f.busy) return;
+    const sug = previewSuggestion(cur);
+    f.appendNotes = null;
     await run(sb.from('review_items').update({ suggestion: null }).eq('id', cur.id));
     cur.suggestion = null;
     if (a === 'edit-suggestion' && sug && cur.kind === 'task') {
@@ -856,8 +892,24 @@ async function act(a, el) {
   const s = f.session;
   if (a === 'submit') {
     const cur = s && f.byId.get(s.current_item);
-    const sug = cur && pending(cur);
+    const sug = cur && previewSuggestion(cur);
     if (!sug) return;
+    if (sug.task_notes?.length > 6000) { toast('Notes exceed 6,000 characters. Copy and edit them directly.'); return; }
+    if (sug.task_notes !== cur.suggestion.task_notes) {
+      // review_apply reads the pending suggestion and limits task_notes to 6,000.
+      // Protect both the original notes and any new draft from a second device.
+      const version = cur.updated_at;
+      const old = byId(db.tasks, cur.task_id)?.notes || '';
+      const [live] = await run(sb.from('tasks').select('notes').eq('id', cur.task_id));
+      if (!live || (live.notes || '') !== old || version !== cur.updated_at || cur.id !== f.session?.current_item) {
+        await refreshCard(cur); app.render(); toast('Card changed. Check the notes again.'); return;
+      }
+      const [row] = await run(sb.from('review_items').update({ suggestion: sug })
+        .eq('id', cur.id).eq('status', 'pending').eq('updated_at', version).select());
+      if (!row) { await poll(); toast('Draft changed. Review it again.'); return; }
+      Object.assign(cur, row);
+    }
+    f.appendNotes = null;
     const r = await run(sb.rpc('review_apply', { item: cur.id }));
     const bulk = cur.kind === 'group' && sug.decision === 'accept';
     const reload = bulk || !!(sug.add_tag_names && sug.add_tag_names.length) || !!sug.checklist || !!sug.tree; // new tags, a new checklist, new goals and links: load them

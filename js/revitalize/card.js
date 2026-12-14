@@ -4,8 +4,9 @@ import { pendingSuggestion } from '../inbox-suggestion.js';
 import { fieldPreferences, openFieldPreferences, fieldBadge } from '../field-preferences.js';
 import { fieldGaps, FIELD_LEVELS } from '../field-policy.js';
 import { applyRevitalize, undoRevitalize } from './service.js';
+import { appendNotes, noteAddition } from '../notes.js';
 import { refinement } from './rules.js';
-import { model, stale, changes, differs, stage, chooseGoal, proposals, patchFor, fields, intents, dates, has, busyDraft, validateSteps, waits } from './model.js';
+import { cardGain, model, stale, changes, differs, stage, chooseGoal, proposals, patchFor, fields, intents, dates, has, busyDraft, validateSteps, waits } from './model.js';
 import { renderSteps, stepEditor, stepInput, stepProblem, selectedSteps, stepSummary, savedSteps, moveStep } from './steps.js';
 
 const groups = [
@@ -28,7 +29,15 @@ const tags=()=>db.tags.filter(x=>!x.archived_at&&x.status!=='dropped');
 const name=(list,id)=>byId(list,id)?.name || 'Unavailable';
 const tagName=id=>byId(db.tags,id)?tagLabel(byId(db.tags,id)):'Unavailable tag';
 const prettyDay=d=>new Date(d+'T12:00:00').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});
-function value(k,v,c){
+function inheritedGain(card){
+  const gain=cardGain(card);
+  return gain&&!gain.own?'<div class="rv-content">'+esc(gain.text)+'<small>From '+esc(gain.project)+'</small></div>':'';
+}
+function value(k,v,c,card=c.draft){
+  if(k==='gain'&&!has(v)){
+    const inherited=inheritedGain(card);
+    if(inherited)return inherited;
+  }
   if(k==='flagged')return v?'Flagged':'Off';
   if(!has(v))return '<span class="rv-muted">'+(k==='due'?'No deadline':k==='steps'&&c.intent==='single'?'Title is the action':'Not set')+'</span>';
   if(k==='steps')return stepSummary(v,c);
@@ -40,7 +49,10 @@ function editor(c,k,canSkip){
   const v=c.edit.value;
   const base='data-rv-input aria-label="'+fields[k]+'"';
   let html;
-  if(k==='steps')html=renderSteps(c);
+  if(c.edit.append){
+    html='<small>Keeping these notes</small><div class="rv-content rv-original">'+esc(c.draft.notes)+'</div>'+
+      '<label>Append to notes<textarea data-rv-input rows="4" placeholder="Add a detail or link…">'+esc(v)+'</textarea></label>';
+  }else if(k==='steps')html=renderSteps(c);
   else if(k==='tags'){
     const selected=new Set(v);
     const list=[...new Set([...v,...tags().map(g=>g.id)])];
@@ -52,8 +64,10 @@ function editor(c,k,canSkip){
   }else if(k==='duration'||dates.includes(k)){
     html=`<input ${base} type="${k==='duration'?'number':'date'}" value="${esc(v)}" ${k==='duration'?'min="1" max="100000" placeholder="Minutes"':''}>`;
   }else html=`<textarea ${base} rows="${k==='notes'?6:3}" ${k==='gain'?'maxlength="500"':''}>${esc(v)}</textarea>`;
+  const inherited=k==='gain'&&inheritedGain(c.draft);
+  if(inherited)html=inherited+'<small>Write a card-specific gain to override it.</small>'+html;
   return `<div class="rv-editor">${html}<div class="rv-error" role="alert">${esc(k==='steps'?stepProblem(c):'')}</div>
-    <div class="rv-flex">${canSkip?button('skip','Not needed here',k):''}<span></span>${button('cancel','Cancel',k,'rv-muted')}${button('stage',k==='steps'?'Stage steps':'Stage change',k,'rv-main')}</div></div>`;
+    <div class="rv-flex">${canSkip?button('skip','Not needed here',k):''}<span></span>${button('cancel','Cancel',k,'rv-muted')}${button('stage',k==='steps'?'Stage steps':c.edit.append?'Stage addition':'Stage change',k,'rv-main')}</div></div>`;
 }
 function rules(c) {
   const d=c.draft, checks={};
@@ -64,7 +78,7 @@ function rules(c) {
 }
 function context(c,t){
   const policy=fieldPreferences(), checks=rules(c);
-  const gaps=Object.fromEntries(fieldGaps({...c.draft,steps:c.draft.steps.length>0||c.saved.some(x=>!x.completed_at&&!waits(x).length)},c.intent,policy).map(g=>[g.key,g.level]));
+  const gaps=Object.fromEntries(fieldGaps({...c.draft,gain:cardGain(c.draft)?.text,steps:c.draft.steps.length>0||c.saved.some(x=>!x.completed_at&&!waits(x).length)},c.intent,policy).map(g=>[g.key,g.level]));
   for(const key in checks)gaps[key]=key==='planned'?'warning':'required';
   const similar=pendingSuggestion(t)?null:suggestFor(t);
   const {ideas,labels}=proposals(c,policy,similar);
@@ -74,6 +88,7 @@ function row(ctx,k) {
   const {c,ideas,labels,gaps,checks}=ctx, label=fields[k], v=c.draft[k], dirty=differs(c,k);
   const level=gaps[k], personal=FIELD_LEVELS[level];
   const skipped=c.draft.skip.includes(k), suggested=k in ideas;
+  const inherited=k==='gain'&&inheritedGain(c.draft);
   const active=c.edit?.key===k;
   const canSkip=k!=='title'&&k!=='flagged'&&k!=='energy'&&!has(v)&&!has(c.card[k])&&!checks[k]&&!(k==='steps'&&c.saved.length);
   const badge=personal?fieldBadge({key:k,level},'data-rv',false):level?button('info',(level==='warning'?'Warning':'Required')+' ⓘ',k,'rv-badge','Explain '+level+' for '+label):'';
@@ -85,12 +100,16 @@ function row(ctx,k) {
     if(suggested){
       const step=k==='steps'?ideas.steps[0]:null;
       if(has(v)&&!['title','notes','steps'].includes(k))content+='<small>Current · '+value(k,v,c)+'</small>';
+      if(inherited)content+=inherited;
+      const replace=k==='notes'&&has(v);
       const line=step?esc(step.title)+(step.estimate_minutes?' · '+step.estimate_minutes+' min':'')+'<br>'+action('edit','Review '+ideas.steps.length+' step'+(ideas.steps.length===1?'':'s')+' ›','Review proposed'):value(k,ideas[k],c);
-      content+=`<div class="rv-idea" role="group" aria-label="${labels[k]}" title="${labels[k]}"><span aria-hidden="true">✦</span><div>${line}</div>${button('use',step?'First only':'✓ Use',k,'rv-accept',step?'Use just the first step':'Use proposed '+label)}</div>`;
+      content+=`<div class="rv-idea" role="group" aria-label="${labels[k]}" title="${labels[k]}"><span aria-hidden="true">✦</span><div>${line}</div>${button('use',step?'First only':replace?'Replace':'✓ Use',k,'rv-accept',step?'Use just the first step':replace?'Replace notes with proposal':'Use proposed '+label)}</div>`;
     }else if(dirty)content+='<div class="rv-staged"><small>Staged</small>'+(skipped?'Not needed here':value(k,v,c))+'</div>';
+    else if(inherited)content+=inherited;
     else if(skipped&&!checks[k])content+='Not needed here';
     else if(level&&!has(v))content+=button('edit',checks[k]||prompts[k],k,'rv-prompt');
     else if(k!=='steps'||!c.saved.length)content+='<div class="rv-content">'+value(k,v,c)+'</div>';
+    if(k==='notes'&&has(v))content+=button('append','Append to notes',k,'rv-append');
     if(checks[k]&&(has(v)||dirty))content+='<small>'+checks[k]+'</small>';
     controls=action('edit',has(v)||suggested||k==='flagged'?'Edit':'Add');
     if(dirty)controls+=action('revert','Revert');
@@ -120,7 +139,7 @@ function guidance(ctx) {
   return `<div class="rv-guidance">
     <label>Review as <select aria-label="Review as" data-rv-intent>${options(Object.entries(intents),c.intent)}</select></label>
     ${reason?'<p>'+esc(reason)+(ask?' '+button('edit','Clarify title','title'):'')+'</p>':''}
-    ${!c.draft.gain&&t.clarify_skips>=3&&policy.gain!=='unnecessary'&&!c.draft.skip.includes('gain')?'<p class="rv-caution">Skipped '+Number(t.clarify_skips)+' times. Would this fit better in Someday? See Classic decisions.</p>':''}
+    ${!cardGain(c.draft)&&t.clarify_skips>=3&&policy.gain!=='unnecessary'&&!c.draft.skip.includes('gain')?'<p class="rv-caution">Skipped '+Number(t.clarify_skips)+' times. Would this fit better in Someday? See Classic decisions.</p>':''}
     ${refine?`<div class="rv-goals"><strong>What matters most?</strong>${refinement(c.card.title).choices.map((text,i)=>`<button type="button" data-rv="goal" data-key="${i}" aria-pressed="${i===c.goal}">${text}</button>`).join('')}</div>`:''}
     </div>`;
 }
@@ -135,7 +154,7 @@ function review(ctx){
   return `<div class="rv-head"><strong>Review before applying</strong>${button('back','‹ Back')}</div>
     <p class="rv-summary">${esc(intents[c.intent])} · ${esc(d.title)}</p>
     ${changed.map(k=>`<div class="rv-diff"><strong>${fields[k]}${k==='steps'?' to add':''}</strong>
-      ${k==='steps'?'':'<div><small>Current</small>'+(c.card.skip.includes(k)?'Not needed here':value(k,c.card[k],c))+'</div>'}
+      ${k==='steps'?'':'<div><small>Current</small>'+(c.card.skip.includes(k)?'Not needed here':value(k,c.card[k],c,c.card))+'</div>'}
       <div class="rv-staged"><small>After applying</small>${d.skip.includes(k)?'Not needed here':value(k,d[k],c)}</div></div>`).join('')}
     ${d.steps.length?'<p class="rv-summary">Existing steps stay in place. The card stays open when the last step is done.</p>':''}
     ${!dirty?'<p class="rv-summary">No field edits selected.</p>':''}
@@ -201,6 +220,12 @@ function startEditor(c,t,k,ctx){
 function stageEditor(c){
   const {key:k,value:v}=c.edit;
   const next=k==='steps'?selectedSteps(c.edit):typeof v==='string'?v.trim():v;
+  if(c.edit.append){
+    if(!next)return 'Enter text to add or cancel.';
+    const source=c.edit.proposed||c.source.notes==='agent'?'agent':'manual';
+    stage(c,'notes',appendNotes(c.draft.notes,next),source);
+    return '';
+  }
   if(k==='steps'&&stepProblem(c))return stepProblem(c);
   if(k==='title'&&!next)return 'A title is required.';
   if(k==='title'&&validateSteps(c.draft.steps,c,next))return 'This title would duplicate a step.';
@@ -359,6 +384,9 @@ export function mountRevitalize(session){
     }
     c.error='';
     switch(cmd){
+      case 'append':
+        c.edit={key:'notes',append:true,proposed:!!ctx.ideas.notes,value:noteAddition(c.draft.notes,ctx.ideas.notes||'')};
+        break;
       case 'edit':case 'fix':
         c.review=false;c.closed={};startEditor(c,t,k,ctx);break;
       case 'stage':{
