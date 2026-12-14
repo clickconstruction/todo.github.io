@@ -1212,6 +1212,40 @@
           t.dropped_at = t.dropped_at || now();
           return { data: n.id, error: null };
         }
+        if (name === 'six_carry_timebox') {
+          const {p_task: taskId, p_day: day, p_action: action, p_original: original, p_start: start, p_minutes: minutes} = args;
+          const r = tables.daily_reviews.find(x => x.day === day && x.user_id === uid);
+          const t = tables.tasks.find(x => x.id === taskId && x.user_id === uid);
+          if (!r || !t) return {data: null, error: {message: 'Card or list missing'}};
+          const boxes = r.carry_boxes ||= {};
+          const box = boxes[taskId];
+          const reply = status => ({data: JSON.parse(JSON.stringify({status, review:r, task:t})), error:null});
+          if (!r.focus.includes(taskId) || !r.carried.includes(taskId) || t.completed_at || t.dropped_at) return reply('unchanged');
+          if (action === 'carry') {
+            if (box || !original || original !== t.scheduled_at || Date.parse(original) + minutes * 60000 > Date.now() ||
+                new Date(original).toLocaleDateString('sv', {timeZone:args.p_zone}) >= day) return reply('unchanged');
+          } else if (!box || box.status !== 'pending' || t.scheduled_at || t.planned_at !== box.plan) return reply('unchanged');
+          let reason = args.p_reason;
+          if (start) {
+            const from = Date.parse(start), end = from + minutes * 60000;
+            if (from < Date.now()) reason = 'passed';
+            else if (tables.events.some(e => e.user_id === uid && !e.archived_at && !e.all_day && Date.parse(e.starts_at) < end && Date.parse(e.ends_at) > from)
+              || tables.tasks.some(x => x.id !== taskId && x.user_id === uid && !x.completed_at && !x.dropped_at && x.scheduled_at &&
+                Date.parse(x.scheduled_at) < end && Date.parse(x.scheduled_at) + (x.scheduled_minutes || 30) * 60000 > from)) reason = 'busy';
+            if (reason && action === 'pick') return {data: {status:reason}, error:null};
+          }
+          const prior = box || {original, minutes, prior_minutes:t.scheduled_minutes, prior_plan:t.planned_at};
+          if (action !== 'skip') {
+            t.scheduled_at = reason ? null : start;
+            t.scheduled_minutes = t.scheduled_at ? minutes : null;
+            t.planned_at = t.scheduled_at || args.p_plan;
+            t.updated_at = now();
+          }
+          const status = action === 'skip' ? 'skipped' : t.scheduled_at ? 'booked' : 'pending';
+          boxes[taskId] = {...prior, status, reason, assigned:t.scheduled_at, plan:t.planned_at};
+          r.updated_at = now();
+          return reply(status);
+        }
         if (name === 'six_move_timebox') {
           const src = tables.daily_reviews.find(r => r.user_id === uid && r.day === args.p_day);
           const card = tables.tasks.find(t => t.user_id === uid && t.id === args.p_task);
@@ -1256,6 +1290,14 @@
             return { data: JSON.parse(JSON.stringify(r)), error: null }; // a fresh object, as the server sends
           }
           if (!r) return { data: null, error: { message: 'No list for that day.' } };
+          for (const [tid, box] of Object.entries(r.carry_boxes || {})) {
+            const card = tables.tasks.find(t => t.id === tid && t.user_id === uid);
+            if (card && r.carried.includes(tid) && r.focus.includes(tid) && !card.completed_at && !card.dropped_at &&
+                card.planned_at === box.plan && card.scheduled_at === box.assigned && (!box.assigned || box.minutes === card.scheduled_minutes)) {
+              Object.assign(card, { scheduled_at: box.original, scheduled_minutes: box.prior_minutes, planned_at: box.prior_plan, updated_at: now() });
+            }
+          }
+          r.carry_boxes = {};
           r.focus = r.focus.filter((tid) => !(r.carried || []).includes(tid)); r.carried = []; r.updated_at = now();
           return { data: JSON.parse(JSON.stringify(r)), error: null };
         }

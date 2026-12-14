@@ -16,7 +16,7 @@
 import { db, app, sb, run, esc, byId, onHoldTagFor, inflight } from './state.js';
 import { isDaily, isCheck, onDay, isTicked } from './dailies.js';
 import { dayKey } from './daily-rules.js';
-import { atDefaultTime } from './dates.js';
+import { planCarry, undoCarryPlan } from './carry-timeboxes.js';
 import * as R from './bucket-rules.js';
 
 // How the order is held: 'nudge' (tick anywhere; the day points at the first bucket that is not full) or
@@ -276,10 +276,7 @@ export function ensureCarry() {
     try {
       if (!(r && r.carried_at)) {
         const row = takeRow(await run(sb.rpc('six_carry', { p_day: key })));
-        for (const id of (row && row.carried) || []) { // carried cards are planned today, as Six does it
-          const t = byId(db.tasks, id);
-          if (t && !(t.planned_at && dayKey(new Date(t.planned_at)) === key)) { const [x] = await run(sb.from('tasks').update({ planned_at: atDefaultTime(new Date(`${key}T12:00:00`), 'planned_at').toISOString() }).eq('id', id).select()); Object.assign(t, x); }
-        }
+        await planCarry(row);
       }
       takeRow(await run(sb.rpc('bucket_carry', { p_day: key })));
       await loadBuckets();
@@ -303,7 +300,7 @@ export async function undoCarry(key = todayKey()) {
   r.buckets.carried_lines = [];
   app.render();
   try {
-    takeRow(await run(sb.rpc('six_uncarry', { p_day: key })));
+    takeRow(await undoCarryPlan(r));
     takeRow(await run(sb.rpc('bucket_uncarry', { p_day: key })));
   } catch { await loadBuckets(); }
   app.render();

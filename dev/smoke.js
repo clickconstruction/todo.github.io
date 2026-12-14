@@ -60,7 +60,7 @@ export async function run({ only } = {}) {
   window.prompt = () => { throw new Error('the browser prompt() is not used: ask() in js/state.js'); };
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: String(detail).slice(0, 160) });
-  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, fieldLabels, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, sixTomorrow, sixToday, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
+  const suites = { core, dayBuckets, shelf, pageSearch, projectsSearch, projectFolds, lastAdded, projectNamesakes, askClaude, pairing, clarifyTwoCol, inboxSuggestions, revitalize, fieldLabels, stepsAndWaits, folders, sourceLink, matrix, slipboxReading, fullReview, reviewUndo, six, sixFit, sixTomorrow, sixToday, sixCarryTimeboxes, bucketSort, captureDetails, personTag, peopleTidy, peopleGroups, tagsScale, waitingSheets, quickStart, techTree, treeLinker, treeReview, treeCanvas, dailies, weeklyChecks, quarterlyChecks, yearlyChecks, newProjectFromPicker, horizonChecks, staySignedIn, updates, visualPass, sidebar, learning, timeboxing, gains, settleIn, horizonReviews, dailyReview, scheduleIt, checklists, captureAnywhere, planIt, horizons, whatNow, weeklyReview, mindSweep, someday, clarify, tickler, reference, delegation, delegateLive, energy, planned, projectTypes, groups, steps, perspectives, layout, omnifocusImport, onHoldTags, templates, focusMode, datesSettings, keyboard, calendars, events, searchEverything, checkUpdates, pullToRefresh, signals, filters, forecast, review, inspector, titleWrap, nearby, alerts, errands, parity, repeat, reminders, attachments, history };
   for (const [name, fn] of Object.entries(suites)) {
     if (only && !only.includes(name)) continue;
     await reload();
@@ -1220,6 +1220,56 @@ async function captureDetails(check) {
   const made3 = t.tasks.find((x) => x.title === 'Order fittings');
   const tmr = new Date(); tmr.setDate(tmr.getDate() + 1);
   check('saved: project, tag and due tomorrow', !!made3 && made3.project_id === 'p3' && t.task_tags.some((l) => l.task_id === made3.id && l.tag_id === 'g1') && dk(new Date(made3.due_at)) === dk(tmr), made3 ? `${made3.project_id} ${made3.due_at}` : 'not made');
+}
+
+// Timeboxed leftovers compete for available space in rank order. A missed slot leaves a choice.
+async function sixCarryTimeboxes(check) {
+  const { app, db } = await import('/js/state.js');
+  const { dayKey } = await import('/js/daily-rules.js');
+  const { startOfToday, addDays } = await import('/js/dates.js');
+  const { loadAll } = await import('/js/data.js');
+  const t = T(), today = startOfToday(), yesterday = addDays(today, -1);
+  const at = (day,h,m = 0) => { const d = new Date(day); d.setHours(h,m,0,0); return d.toISOString(); };
+  const cards = t.tasks.filter(x => !x.completed_at && !x.dropped_at && !x.parent_id && !x.in_inbox).slice(0,6);
+  const [first, same, late, busy, future, manual] = cards;
+  const ids = cards.map(x => x.id);
+  cards.forEach((card,i) => {
+    card.scheduled_at = card.planned_at = at(i === 4 ? addDays(today, 1) : yesterday, [15,15,9,13,9,8][i]);
+    card.scheduled_minutes = 45;
+  });
+  t.daily_reviews = [{day:dayKey(yesterday), focus:ids, carried:[], user_id:'u1', id:'carry-source'}];
+  t.events.push({id:'visit', user_id:'u1', title:'Visit', starts_at:at(today,13,15), ends_at:at(today,14), all_day:false});
+  const row = () => t.daily_reviews.find(x => x.day === dayKey(today));
+  const until = async fn => { for (let i = 0; i < 70 && !fn(); i++) await wait(40); };
+  const card = t => $(`[data-six-card="${t.id}"]`);
+  const pick = t => $('[data-six="carry-pick"]',card(t));
+  const realNow = Date.now;
+  try {
+    Date.now = () => Date.parse(at(today,11,5));
+    app.six = null;
+    await loadAll(); await go('#six/today');
+    await until(() => row()?.carry_boxes?.[manual.id] && $('.six-times'));
+    check('carry preserves rank and moves free reservations', row().focus.join() === ids.join() && first.scheduled_at === at(today,15) && first.scheduled_minutes === 45 && first.planned_at === first.scheduled_at);
+    check('a competing block and native event both offer alternatives', !same.scheduled_at && pick(same) && !busy.scheduled_at && pick(busy));
+    check('past time is cleared with only future choices', !late.scheduled_at && !late.scheduled_minutes && has(`[data-six-card="${late.id}"]`, 'has passed', 'Fit in') && $$('[data-start]',card(late)).every(b => Date.parse(b.dataset.start) > Date.now()));
+    check('an existing future booking is untouched', future.scheduled_at === at(addDays(today,1),9) && !pick(future));
+    const proposed = pick(late).dataset.start;
+    pick(late).click(); await until(() => !!late.scheduled_at);
+    check('one click reserves an alternative of the same duration', late.scheduled_at === proposed && late.scheduled_minutes === 45 && late.planned_at === proposed && !pick(late));
+    $('[data-six="carry-skip"]',card(same)).click(); await until(() => !pick(same));
+    check('leave unscheduled keeps the task and Fit in', !same.scheduled_at && row().focus.includes(same.id) && !pick(same) && $('[data-six="fit"]',card(same)).textContent === 'Fit in');
+    $('[data-six="fit"]',card(manual)).click(); await wait(60);
+    check('manual Fit in remembers the original length', $('#sheet [name=minutes]').value === '45');
+    $('#sheet [data-cancel]').click();
+    const blocked = pick(busy).dataset.start;
+    db.events.push({id:'new', title:'Late change', starts_at:blocked, ends_at:new Date(Date.parse(blocked)+60000).toISOString(), all_day:false});
+    pick(busy).click(); await wait(80);
+    check('changed availability is rechecked before reserving', !busy.scheduled_at && !$(`[data-start="${blocked}"]`,card(busy)));
+    await loadAll(); app.six = null; app.render(); await wait(100);
+    check('reload preserves skip and does not repeat the carry', !pick(same) && pick(busy) && first.scheduled_at === at(today,15) && row().focus.join() === ids.join());
+    $('[data-six="uncarry"]').click(); await until(() => !row().focus.length && first.scheduled_at === at(yesterday,15));
+    check('Undo restores the original reservations', first.scheduled_at === at(yesterday,15) && late.scheduled_at === at(yesterday,9) && same.scheduled_minutes === 45 && !row().focus.length);
+  } finally { Date.now = realNow; $('#sheet').close(); }
 }
 
 // A free time moves immediately. A busy one waits for a choice without changing either list.

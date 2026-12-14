@@ -26,10 +26,7 @@ export function slotsFor(key, t, need) {
 
 // Keep the local clock time across date and daylight-saving changes. A skipped hour needs a choice.
 const clockValue = date => [date.getHours(), date.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
-export async function timeboxMoveStart(id, original, minutes, key, conflicts, hash) {
-  const today = key === dayKey(startOfToday());
-  const target = today ? 'today' : 'tomorrow';
-  const source = today ? 'tomorrow' : 'today';
+export function timeboxWindow(id, original, minutes, key, conflicts = []) {
   const old = new Date(original);
   const wanted = new Date(`${key}T${clockValue(old)}:00`);
   wanted.setSeconds(old.getSeconds(), old.getMilliseconds());
@@ -38,14 +35,50 @@ export async function timeboxMoveStart(id, original, minutes, key, conflicts, ha
   const finishDay = dayKey(new Date(new Date(`${key}T23:59:59`).getTime() + length));
   const busy = () => [...busyFor(key, id, finishDay), ...conflicts];
   const clear = (start, blocks) => !blocks.some(b => Date.parse(b.start) < start.getTime() + length && Date.parse(b.end) > start.getTime());
+  return { wanted, exists, length, busy, clear };
+}
+
+export async function calendarsReady() {
   let timer;
-  const ready = async () => {
-    try {
-      return await Promise.race([waitForCalendars().then(() => !calendarErrors().length),
-        new Promise(resolve => { timer = setTimeout(() => resolve(false), 6000); })]);
-    } finally { clearTimeout(timer); }
-  };
-  const verified = await ready();
+  try {
+    return await Promise.race([waitForCalendars().then(() => !calendarErrors().length),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), 6000); })]);
+  } finally { clearTimeout(timer); }
+}
+
+export function timeboxChoices(key, minutes, span, allowOriginal = true) {
+  const { wanted, exists, length, busy, clear } = span;
+  const today = key === dayKey(startOfToday());
+  const from = new Date(`${key}T00:00:00`), to = new Date(from);
+  from.setHours(DAY_FROM); to.setHours(DAY_TO);
+  const blocks = busy();
+  const starts = new Map();
+  function collect(until) {
+    for (const gap of freeSlots(blocks, +from, +until, minutes)) {
+      for (let at = Date.parse(gap.start); at + length <= Date.parse(gap.end); at += 15 * 60000) {
+        const date = new Date(at);
+        starts.set(clockValue(date), date);
+      }
+    }
+  }
+  collect(to);
+  // A late return to Today can still fit this evening after normal working hours.
+  if (today && !starts.size) collect(addDays(startOfToday(), 1));
+  if (exists && +wanted >= Date.now() && clear(wanted, blocks) && allowOriginal) starts.set(clockValue(wanted), wanted);
+  // Leave room for the nearest option on each side of a conflict, then fill by distance.
+  const nearest = [...starts.values()].sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted));
+  const before = nearest.find(d => d < wanted), after = nearest.find(d => d >= wanted);
+  return [...new Set([before, after, ...nearest].filter(Boolean))].slice(0, 4).sort((a, b) => a - b);
+}
+
+export async function timeboxMoveStart(id, original, minutes, key, conflicts, hash) {
+  const today = key === dayKey(startOfToday());
+  const target = today ? 'today' : 'tomorrow';
+  const source = today ? 'tomorrow' : 'today';
+  const old = new Date(original);
+  const span = timeboxWindow(id, original, minutes, key, conflicts);
+  const { wanted, exists, length, busy, clear } = span;
+  const verified = await calendarsReady();
   if (location.hash !== hash || document.querySelector('dialog[open]')) return null;
   if (exists && +wanted >= Date.now() && verified && !conflicts.length && clear(wanted, busy())) return wanted;
 
@@ -68,26 +101,7 @@ export async function timeboxMoveStart(id, original, minutes, key, conflicts, ha
   $('[data-reason]', form).textContent = [reason, verified ? '' : `Some calendars couldn’t be checked. Confirm a time or cancel to keep ${source}’s plan.`].filter(Boolean).join(' ');
   // Offer actual timeboxes nearest the original start, not the whole free interval.
   function options() {
-    const from = new Date(`${key}T00:00:00`), to = new Date(from);
-    from.setHours(DAY_FROM); to.setHours(DAY_TO);
-    const blocks = busy();
-    const starts = new Map();
-    function collect(until) {
-      for (const gap of freeSlots(blocks, +from, +until, minutes)) {
-        for (let at = Date.parse(gap.start); at + length <= Date.parse(gap.end); at += 15 * 60000) {
-          const date = new Date(at);
-          starts.set(clockValue(date), date);
-        }
-      }
-    }
-    collect(to);
-    // A late return to Today can still fit this evening after normal working hours.
-    if (today && !starts.size) collect(addDays(startOfToday(), 1));
-    if (exists && +wanted >= Date.now() && clear(wanted, blocks) && !conflicts.length) starts.set(clockValue(wanted), wanted);
-    // Leave room for the nearest option on each side of a conflict, then fill by distance.
-    const nearest = [...starts.values()].sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted));
-    const before = nearest.find(d => d < wanted), after = nearest.find(d => d >= wanted);
-    const list = [...new Set([before, after, ...nearest].filter(Boolean))].slice(0, 4).sort((a, b) => a - b);
+    const list = timeboxChoices(key, minutes, span, !conflicts.length);
     $('[data-slots]', form).innerHTML = list.map(d => `<button class="sched-slot" type="button" data-slot="${clockValue(d)}" aria-pressed="false">${range(d)}</button>`).join('')
       || (today ? '<span class="hint">No suggested times left today. Enter a time or cancel to keep tomorrow’s plan.</span>'
         : '<span class="hint">No room between 7 am and 7 pm. Try another time or cancel to keep today’s plan.</span>');
@@ -125,7 +139,7 @@ export async function timeboxMoveStart(id, original, minutes, key, conflicts, ha
       e.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
-      const checked = await ready();
+      const checked = await calendarsReady();
       if (!sheet.open || !form.isConnected) return;
       const start = selected();
       if (!start) { options(); selected(); return; }
@@ -140,8 +154,8 @@ export async function timeboxMoveStart(id, original, minutes, key, conflicts, ha
   });
 }
 
-export function openSchedule(t, { onDone = () => {}, timeboxDay = null } = {}) {
-  const need = t.scheduled_minutes || t.estimate_minutes || 30;
+export function openSchedule(t, { onDone = () => {}, timeboxDay = null, initialMinutes = null } = {}) {
+  const need = t.scheduled_minutes || initialMinutes || t.estimate_minutes || 30;
   const today = startOfToday();
   const cur = t.scheduled_at ? new Date(t.scheduled_at) : null;
   let key = cur ? dayKey(cur) : timeboxDay || dayKey(today);
