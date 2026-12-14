@@ -17,6 +17,7 @@ import { ENERGY, isTickled, returnedFromTickler, suggestFor, makeSomeday, fileTo
 import { openDelegate, openTickle } from '../editors/gtd.js';
 import { openReview } from './weekly.js';
 import { isWeak } from '../gain.js';
+import { copyWithPairing, PAIR_MINUTES } from '../pairing.js';
 import { hasRevision, pendingSuggestion, suggestionWords, DRAFT_PROMPT } from '../inbox-suggestion.js';
 // Revitalize is the default. [data-clarify="classic"] switches to the original
 // one-press workflow. 1–9 still choose classic decisions. Enter in a draft
@@ -305,10 +306,8 @@ function claudeBar(s) {
 function draftLine(queue) {
   const n = queue.filter(pendingSuggestion).length;
   const words = n ? `${n} of ${queue.length} ${n === 1 ? 'has' : 'have'} a suggestion from your assistant` : 'No suggestions from your assistant yet';
-  const btn = n < queue.length ? `<button type="button" class="link-btn" data-clarify="draft-prompt" title="Copy a prompt that asks your assistant to draft a suggestion on each item without one">${n ? 'Copy a prompt to draft the rest' : 'Copy a prompt to draft them'}</button>` : '';
-  // The same prompt for a computer whose Claude isn't connected yet: it carries a pairing code (js/pairing.js).
-  const pair = btn ? '<span aria-hidden="true">·</span><button type="button" class="link-btn" data-clarify="draft-prompt-pair" title="The same prompt with a pairing code added, so a computer whose Claude Code has no Todo Tooling tools connects itself first. The code works once and dies in ten minutes.">or one for a computer that isn’t connected yet</button>' : '';
-  return `<div class="cl-draft"><span aria-hidden="true">✦</span><span>${words}${btn ? ' ·' : ''}</span>${btn}${pair}</div>`;
+  const btn = n < queue.length ? '<button type="button" class="link-btn" data-clarify="draft-prompt" aria-haspopup="dialog">Draft my Inbox…</button>' : '';
+  return `<div class="cl-draft"><span aria-hidden="true">✦</span><span>${words}</span>${btn}</div>`;
 }
 const KIND = { next_action: 'next', done: 'now' }; // the suggestion's decision names → the choice they count as
 // Submit: the suggestion goes through the same code as the choice it names. applied_at is written in the same update
@@ -387,8 +386,50 @@ async function applySuggestion(t, s) {
   record(snap, KIND[s.decision] || s.decision, undo);
   toast(msg);
 }
-async function copyDraftPrompt() {
-  try { await navigator.clipboard.writeText(DRAFT_PROMPT); toast('Prompt copied: paste it into a chat with your Todo Tooling tools'); } catch { toast('Couldn’t reach the clipboard'); }
+function openInboxPrompt() {
+  const dlg = document.querySelector('#sheet2');
+  dlg.innerHTML = `<form method="dialog" class="inbox-request">
+    <div class="ir-head"><h2 id="ir-title">Draft my Inbox</h2><button type="button" data-ir-close aria-label="Close">×</button></div>
+    <p>Copy one request and paste it into your assistant. You’ll review the suggestions here before anything changes.</p>
+    <section class="ir-plain">
+      <strong>Already connected or unsure?</strong>
+      <p>Start here for ChatGPT, Codex or Claude. If your assistant can list your Inbox, you’re connected.</p>
+      <button type="button" class="btn primary" data-copy-way="plain">Copy Inbox request</button>
+      <div data-ir-manual hidden><label>Copy this request by hand<textarea rows="5" readonly></textarea></label></div>
+    </section>
+    <details>
+      <summary>Connect Claude Code on a new computer</summary>
+      <p>Use this only if Claude Code can’t access Todo Tooling. This copy includes the same request and a one-time code that expires in ${PAIR_MINUTES} minutes.</p>
+      <p>Paste it into Claude Code on that computer. After setup, start a new session and paste the request again.</p>
+      <button type="button" class="btn" data-copy-way="pair">Copy request with setup code</button>
+    </details>
+    <div class="ir-foot"><button class="btn" type="button" data-ir-close>Cancel</button></div>
+  </form>`;
+  const form = dlg.querySelector('.inbox-request');
+  dlg.setAttribute('aria-labelledby', 'ir-title');
+  const unlabel = () => {
+    if (dlg.getAttribute('aria-labelledby') === 'ir-title') dlg.removeAttribute('aria-labelledby');
+  };
+  dlg.addEventListener('close', unlabel, { once: true });
+  form.querySelectorAll('[data-ir-close]').forEach(b => { b.onclick = () => dlg.close(); });
+  const plain = form.querySelector('[data-copy-way="plain"]');
+  plain.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(DRAFT_PROMPT);
+      if (form.isConnected && dlg.open) dlg.close();
+      toast('Inbox request copied. Paste it into your assistant.');
+    } catch {
+      if (!form.isConnected || !dlg.open) return;
+      form.querySelector('[data-ir-manual]').hidden = false;
+      const field = form.querySelector('textarea');
+      field.value = DRAFT_PROMPT;
+      field.focus();
+      field.select();
+    }
+  };
+  form.querySelector('[data-copy-way="pair"]').onclick = () => { unlabel(); copyWithPairing(DRAFT_PROMPT); };
+  if (!dlg.open) dlg.showModal();
+  plain.focus();
 }
 
 export function viewClarify() {
@@ -552,7 +593,7 @@ export async function clarifyAction(action) {
     }
     return;
   }
-  if (t && guardDraft(s,t) && !['skip','undo','unskip','draft-prompt','draft-prompt-pair'].includes(action)) {
+  if (t && guardDraft(s,t) && !['skip','undo','unskip','draft-prompt'].includes(action)) {
     toast('Apply or discard your Revitalize changes first. Skip keeps them for later.'); return;
   }
   if (action === 'classic') { s.classic = !s.classic; s.mode = null; app.render(); return; }
@@ -577,8 +618,7 @@ export async function clarifyAction(action) {
       toast('Suggestion dismissed', [{ label: 'Undo', run: async () => { const [r] = await run(sb.from('tasks').update({ suggestion: cs }).eq('id', t.id).select()); syncRow('tasks', t, r); app.render(); } }]);
       break;
     }
-    case 'draft-prompt': copyDraftPrompt(); return;
-    case 'draft-prompt-pair': { const P = await import('../pairing.js'); P.copyWithPairing(DRAFT_PROMPT); return; }
+    case 'draft-prompt': openInboxPrompt(); return;
     case 'project': s.mode = 'project'; break;
     case 'reference': s.mode = 'reference'; break;
     case 'now': s.mode = 'now'; s.timerStart = Date.now(); stopTimer(); break;

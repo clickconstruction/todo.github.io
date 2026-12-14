@@ -2717,7 +2717,7 @@ async function inboxSuggestions(check) {
   await go('#clarify'); await wait(150);
   check('an item with a suggestion comes first', has('.cl-item', 'build a 2m telescope'), text('.cl-item'));
   check('the suggestion shows in words, with the note and a Submit', has('[data-cl-claude]', 'assistant suggests', 'next action', 'in click plumbing', '@phone', 'a call for the job') && !!$('[data-cl-claude] .cl-sug'), text('[data-cl-claude]'));
-  check('the count line says how many have one, and offers the prompt', has('.cl-draft', '1 of 2 has a suggestion', 'copy a prompt'), text('.cl-draft'));
+  check('the count line gives the draft count and one way to open the dialog', has('.cl-draft', '1 of 2 has a suggestion', 'draft my inbox') && $$('.cl-draft button').length === 1 && !!$('.cl-draft [aria-haspopup="dialog"]'), text('.cl-draft'));
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(300);
   const t13 = byId(db.tasks, 't13');
   check('⏎ submits: filed in the project with the tag, the suggestion stamped applied', !t13.in_inbox && t13.project_id === 'p1' && db.taskTags.some((l) => l.task_id === 't13' && l.tag_id === 'g2') && !!(t13.suggestion && t13.suggestion.applied_at), JSON.stringify(t13.suggestion));
@@ -4767,10 +4767,19 @@ async function pairing(check) {
 
   // ----- Process Inbox -----
   await go('#clarify'); await wait(80);
-  check('Process Inbox offers both copies: the prompt, and one for a computer that isn’t connected yet', !!$('.cl-draft [data-clarify="draft-prompt"]') && has('.cl-draft [data-clarify="draft-prompt-pair"]', 'computer that isn’t connected yet') && /works once and dies in ten minutes/.test($('[data-clarify="draft-prompt-pair"]').title), text('.cl-draft'));
-  $('[data-clarify="draft-prompt"]').click(); await wait(80);
-  check('the plain copy is as it was: the prompt alone, no code made, no sheet', clipped === DRAFT_PROMPT && !t.pairing_codes.length && !$('#sheet2').open);
-  clipped = ''; $('[data-clarify="draft-prompt-pair"]').click();
+  const request = () => $('[data-clarify="draft-prompt"]').click();
+  request(); await wait(80);
+  check('One Inbox dialog, plain request focused and setup closed', $('#sheet2').open && !$('#sheet2 details').open && document.activeElement === $('#sheet2 [data-copy-way=plain]') && !t.pairing_codes.length);
+  $('#sheet2 summary').click();
+  $('#sheet2 [data-ir-close]').click();
+  check('Viewing setup and cancelling makes no code', !$('#sheet2').open && !t.pairing_codes.length);
+  request(); $('#sheet2 [data-copy-way=plain]').click(); await wait(80);
+  check('Plain copy includes just the request', clipped === DRAFT_PROMPT && !t.pairing_codes.length && !$('#sheet2').open);
+  refuse = true; request(); $('#sheet2 [data-copy-way=plain]').click(); await wait(80);
+  const manual = $('#sheet2 [data-ir-manual] textarea');
+  check('Clipboard unavailable shows the plain request for manual copy', $('#sheet2').open && manual.value === DRAFT_PROMPT && manual.readOnly && !t.pairing_codes.length);
+  refuse = false; await closeSheet();
+  clipped = ''; request(); $('#sheet2 summary').click(); $('#sheet2 [data-copy-way=pair]').click();
   await until(live);
   const code = codeIn(clipped); const cmd = commandIn(clipped);
   check('the other copy is the same prompt with a section added', clipped.startsWith(`${DRAFT_PROMPT}\n\n---\nConnecting this computer. Skip this part if you already have my Todo Tooling tools`), clipped.slice(DRAFT_PROMPT.length, DRAFT_PROMPT.length + 120));

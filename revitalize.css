@@ -122,3 +122,18 @@
   #view:has(.rv-stage) ~ #fab{position:absolute;top:calc(env(safe-area-inset-top) + 14px);right:64px;width:40px;height:40px;font-size:24px;box-shadow:none}
   .app:has(.rv-stage) .learn-bar{padding-right:112px;flex-wrap:wrap}
 }
+
+/* One Inbox request, with optional setup for Claude Code. */
+.sheet .inbox-request { display:grid; gap:16px; line-height:1.45; }
+.inbox-request .ir-head, .inbox-request .ir-foot { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.inbox-request .ir-head h2 { font-size:21px; margin:0; letter-spacing:-.45px; }
+.inbox-request .ir-head button { font-size:23px; background:var(--surface-2); border:none; color:var(--muted); width:38px; height:38px; border-radius:50%; cursor:pointer; }
+.inbox-request p { color:var(--muted); margin:0; font-size:14px; }
+.inbox-request .ir-plain { background:color-mix(in srgb,var(--accent-soft) 58%,var(--surface)); border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line)); padding:16px; border-radius:14px; display:grid; gap:9px; }
+.inbox-request .ir-plain .btn, .inbox-request details .btn { width:100%; min-height:44px; font-size:15px; white-space:normal; }
+.inbox-request .ir-plain .btn { margin-top:4px; }
+.inbox-request details { border-block:1px solid var(--line); padding:4px 0; }
+.inbox-request summary { padding:11px 2px; cursor:pointer; font-size:14px; font-weight:600; }
+.inbox-request details[open] :is(p,button) { margin-bottom:12px; }
+.inbox-request textarea { width:100%; font-size:16px; }
+.inbox-request .ir-foot { justify-content:flex-end; }
