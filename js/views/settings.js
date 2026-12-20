@@ -60,9 +60,9 @@ export function viewSettings() {
   const rows = (apiTokens || []).filter((t) => !['capture', 'feed'].includes(t.scope)).map((t) => {
     const agent = !t.scope || t.scope === 'full'; // a location key is copied from Nearby → Alerts
     const viaCode = agent && paired.has(t.id);
-    const hint = !agent ? 'Location keys are set up from Nearby → Alerts' : kept[t.id] ? 'Copy the token again' : viaCode ? 'Made by a pairing code on the computer that uses it: no browser has this token' : 'Copy the setup command (without the token: this browser doesn’t have it)';
+    const hint = t.scope === 'vault' ? 'Made by Local Mail when you signed in to account sync there. It reaches your encrypted mail vault and nothing else' : !agent ? 'Location keys are set up from Nearby → Alerts' : kept[t.id] ? 'Copy the token again' : viaCode ? 'Made by a pairing code on the computer that uses it: no browser has this token' : 'Copy the setup command (without the token: this browser doesn’t have it)';
     return `<li class="row" data-token-row="${t.id}" title="${hint}">
-      <div class="row-main"><div class="row-title">${esc(t.name)} <span class="chip">…${esc(t.token_hint)}</span>${t.scope === 'geo' ? ' <span class="chip">📍 Location alerts only</span>' : ''}${viaCode ? ' <span class="chip" data-paired>Paired from a prompt</span>' : ''}</div>
+      <div class="row-main"><div class="row-title">${esc(t.name)} <span class="chip">…${esc(t.token_hint)}</span>${t.scope === 'geo' ? ' <span class="chip">📍 Location alerts only</span>' : ''}${t.scope === 'vault' ? ' <span class="chip">✉️ Local Mail account sync only</span>' : ''}${viaCode ? ' <span class="chip" data-paired>Paired from a prompt</span>' : ''}</div>
       <div class="row-meta"><span>Created ${esc(fmtDate(t.created_at))}</span><span>${t.last_used_at ? `Last used ${esc(fmtDate(t.last_used_at))}` : 'Never used'}</span>${agent && !kept[t.id] ? `<span>${viaCode ? 'Only on that computer' : 'Not saved in this browser'}</span>` : ''}</div></div>
       ${agent && kept[t.id] ? `<button class="btn small" data-copy-token="${t.id}">Copy again</button>` : ''}<button class="btn small danger" data-revoke="${t.id}">Revoke</button></li>`;
   }).join('');
@@ -134,6 +134,7 @@ export async function tokenRow(id) {
   const t = (apiTokens || []).find((x) => x.id === id);
   if (!t) return;
   if (t.scope === 'geo') { toast('Location keys are set up from Nearby → Alerts.'); return; }
+  if (t.scope === 'vault') { toast('Local Mail made this when you signed in to account sync there. Revoke it to stop that computer syncing.'); return; }
   if (savedTokens()[id]) { copyTokenAgain(id); return; }
   if (paired.has(id)) { toast(`${t.name} was paired from a prompt: its token is only on that computer. To connect another, copy a new prompt.`, { label: 'Connect with a prompt', run: pairPrompt }); return; }
   const cmd = setupCommand('<token>');
