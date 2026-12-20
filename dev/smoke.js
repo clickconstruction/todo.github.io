@@ -4980,6 +4980,7 @@ async function pairing(check) {
   check('Copy again copies the same text, the same code', codeIn(clipped) === code && t.pairing_codes.length === 1 && has('#toast', 'the same code'));
   // The other computer trades it: the sheet says so, with the computer's name and the way to Settings.
   t.api_tokens.push({ id: 'tokP', user_id: 'u1', name: 'Claude Code on test-mac', token_hint: 'ab12', scope: 'full', last_used_at: null, created_at: iso() });
+  t.api_tokens.push({ id: 'tokV', user_id: 'u1', name: 'Local Mail account sync on test-mac', token_hint: 'ef56', scope: 'vault', last_used_at: null, created_at: iso() }); // made by Local Mail, not here
   Object.assign(row, { used_at: iso(), token_id: 'tokP', computer: 'Claude Code on test-mac' });
   await P.pollPairing(); await wait(40);
   check('once the code is used the sheet says so: the computer’s name, and where to revoke it', status().dataset.pairStatus === 'used' && has('#sheet2 [data-pair-status]', 'used at', 'claude code on test-mac is connected', 'token of its own', 'revoke it in settings') && $('#sheet2 [data-pair-settings]').getAttribute('href') === '#settings', text('#sheet2 [data-pair-status]'));
@@ -4988,6 +4989,9 @@ async function pairing(check) {
   check('Settings lists the new token like any other, marked as paired, with Revoke', !$('#sheet2').open && has('[data-token-row="tokP"]', 'claude code on test-mac', '…ab12', 'paired from a prompt') && !!$('[data-token-row="tokP"] [data-revoke="tokP"]') && !$('[data-copy-token="tokP"]'), text('[data-token-row="tokP"]'));
   $('[data-token-row="tokP"] .row-title').click(); await wait(80);
   check('a click on its row says why there is nothing to copy', has('#toast', 'was paired from a prompt', 'only on that computer') && !$('#sheet').open, text('#toast'));
+  check('a Local Mail vault token is listed with what it is for, with Revoke and nothing to copy', has('[data-token-row="tokV"]', 'local mail account sync on test-mac', '…ef56', 'local mail account sync only') && !!$('[data-revoke="tokV"]') && !$('[data-copy-token="tokV"]') && !has('[data-token-row="tokV"]', 'not saved in this browser'), text('[data-token-row="tokV"]'));
+  $('[data-token-row="tokV"] .row-title').click(); await wait(80);
+  check('a click on its row says Local Mail made it, and offers no setup command', has('#toast', 'local mail made this', 'revoke it') && !$('#sheet').open, text('#toast'));
 
   // ----- Settings: connect a computer with nothing but the prompt -----
   check('Settings offers the prompt beside Create token, and says what it does', has('[data-act="pair-prompt"]', 'connect a computer with a prompt') && has(undefined, 'works once and dies in ten minutes', 'trades it for a token of its own'));

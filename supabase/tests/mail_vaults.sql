@@ -1,5 +1,7 @@
--- Mail vault (migration 20261220065935): Local Mail reaches the vault with an API token and nothing else. An unknown,
--- a malformed and a capture-only token are refused in words; a token reaches its owner's vault and no other; a
+-- Mail vault (migrations 20261220065935 and the vault token scope after it): Local Mail reaches the vault with a
+-- vault-scope API token and nothing else. An unknown, a malformed, a capture-only and a full-access token are refused
+-- in words; the owner can make a vault token in the app and no scope that isn't on the list; a computer can hand its
+-- own vault token back and no other kind; a token reaches its owner's vault and no other; a
 -- write must name the revision it replaces, and one that does not is refused without changing anything; the bundle
 -- before the last write is kept; only an encrypted bundle of a sane size is accepted; a delete empties the vault
 -- and the revision still goes up; the owner can see their row in the app, nobody can write the table directly, and
@@ -10,12 +12,13 @@ insert into auth.users (id, instance_id, aud, role, email) values
   ('00000000-0000-0000-0000-0000000000a2','00000000-0000-0000-0000-000000000000','authenticated','authenticated','vault-b@test.invalid');
 create temp table r (n int generated always as identity, test text, ok boolean, detail text); grant all on r to authenticated, anon;
 create temp table tok (who text primary key, token text); grant select on tok to authenticated, anon;
-insert into tok values ('a', 'tt_' || repeat('a', 43)), ('a_capture', 'tt_' || repeat('c', 43)), ('b', 'tt_' || repeat('b', 43)), ('nobody', 'tt_' || repeat('z', 43));
+insert into tok values ('a', 'tt_' || repeat('a', 43)), ('a_capture', 'tt_' || repeat('c', 43)), ('a_full', 'tt_' || repeat('f', 43)), ('a_new', 'tt_' || repeat('n', 43)), ('b', 'tt_' || repeat('b', 43)), ('nobody', 'tt_' || repeat('z', 43));
 insert into public.api_tokens (user_id, name, token_hash, token_hint, scope)
   select u, n, encode(sha256(convert_to(t.token, 'UTF8')), 'hex'), right(t.token, 4), s from (values
-    ('a', '00000000-0000-0000-0000-0000000000a1'::uuid, 'Local Mail on A', 'full'),
+    ('a', '00000000-0000-0000-0000-0000000000a1'::uuid, 'Local Mail account sync on A', 'vault'),
+    ('a_full', '00000000-0000-0000-0000-0000000000a1'::uuid, 'Claude Code', 'full'),
     ('a_capture', '00000000-0000-0000-0000-0000000000a1'::uuid, 'Capture', 'capture'),
-    ('b', '00000000-0000-0000-0000-0000000000a2'::uuid, 'Local Mail on B', 'full')) x(who, u, n, s) join tok t using (who);
+    ('b', '00000000-0000-0000-0000-0000000000a2'::uuid, 'Local Mail account sync on B', 'vault')) x(who, u, n, s) join tok t using (who);
 
 -- Local Mail calls as the public role, with a token.
 set local role anon;
@@ -24,6 +27,8 @@ insert into r (test, ok, detail) select 'an unknown token is refused in words', 
 insert into r (test, ok, detail) select 'a malformed token is refused', j = '{"ok": false, "why": "token"}', j::text from (select public.mail_vault_put('not-a-token', 0, 'ENC:v1:x', 'A') j) x;
 insert into r (test, ok, detail) select 'a capture-only token can''t reach the vault', j = '{"ok": false, "why": "token"}', j::text
   from (select public.mail_vault_put((select token from tok where who = 'a_capture'), 0, 'ENC:v1:x', 'A') j) x;
+insert into r (test, ok, detail) select 'a full-access token can''t reach the vault', j = '{"ok": false, "why": "token"}', j::text
+  from (select public.mail_vault_put((select token from tok where who = 'a_full'), 0, 'ENC:v1:x', 'A') j) x;
 insert into r (test, ok, detail) select 'before any write the vault is empty at revision 0', (j->>'ok')::boolean and (j->>'revision')::int = 0 and j->>'ciphertext' is null, j::text
   from (select public.mail_vault_get((select token from tok where who = 'a')) j) x;
 insert into r (test, ok, detail) select 'a write that expects a vault where there is none is refused', j = '{"ok": false, "why": "conflict", "revision": 0}', j::text
@@ -58,6 +63,11 @@ insert into r (test, ok, detail) select 'using a token marks it used; the others
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}', true);
 insert into r (test, ok, detail) select 'the owner sees their vault in the app', count(*) = 1, count(*)::text from public.mail_vaults;
+do $$ begin insert into public.api_tokens (user_id, name, token_hash, token_hint, scope) select '00000000-0000-0000-0000-0000000000a1', 'Local Mail account sync on C', encode(sha256(convert_to(token, 'UTF8')), 'hex'), right(token, 4), 'vault' from tok where who = 'a_new';
+  insert into r (test, ok) values ('the owner can make a vault token, as Local Mail does when they sign in there', true);
+exception when others then insert into r (test, ok, detail) values ('the owner can make a vault token, as Local Mail does when they sign in there', false, sqlerrm); end $$;
+do $$ begin insert into public.api_tokens (user_id, name, token_hash, token_hint, scope) values ('00000000-0000-0000-0000-0000000000a1', 'Made up', repeat('0', 64), '0000', 'everything'); insert into r (test, ok) values ('a scope that isn''t on the list is refused', false);
+exception when others then insert into r (test, ok, detail) values ('a scope that isn''t on the list is refused', sqlerrm like '%check constraint%', sqlerrm); end $$;
 update public.mail_vaults set ciphertext = 'ENC:v1:forged', revision = 99;
 delete from public.mail_vaults;
 insert into r (test, ok, detail) select 'the owner can''t change or delete the row directly', count(*) = 1 and max(ciphertext) = 'ENC:v1:two' and max(revision) = 2, max(ciphertext) from public.mail_vaults;
@@ -83,6 +93,22 @@ insert into r (test, ok, detail) select 'the next write carries on from there', 
 reset role;
 insert into r (test, ok, detail) select 'nothing of the deleted bundles is kept', previous_ciphertext is null and previous_revision is null and ciphertext = 'ENC:v1:four', coalesce(previous_ciphertext, '-')
   from public.mail_vaults where user_id = '00000000-0000-0000-0000-0000000000a1';
+
+-- The new computer's token works; then computer A signs out of account sync and hands its token back.
+set local role anon;
+insert into r (test, ok, detail) select 'a vault token made in a signed-in session reaches the vault', (j->>'ok')::boolean and j->>'ciphertext' = 'ENC:v1:four', j::text
+  from (select public.mail_vault_get((select token from tok where who = 'a_new')) j) x;
+insert into r (test, ok, detail) select 'a full-access token can''t be handed back this way', j = '{"ok": false, "why": "token"}', j::text
+  from (select public.mail_vault_sign_out((select token from tok where who = 'a_full')) j) x;
+insert into r (test, ok, detail) select 'a computer hands its own vault token back', j = '{"ok": true}', j::text
+  from (select public.mail_vault_sign_out((select token from tok where who = 'a')) j) x;
+insert into r (test, ok, detail) select 'a token that was handed back no longer reaches the vault', j = '{"ok": false, "why": "token"}', j::text
+  from (select public.mail_vault_get((select token from tok where who = 'a')) j) x;
+insert into r (test, ok, detail) select 'handing it back twice is refused in words', j = '{"ok": false, "why": "token"}', j::text
+  from (select public.mail_vault_sign_out((select token from tok where who = 'a')) j) x;
+reset role;
+insert into r (test, ok, detail) select 'only that one token is gone, and the vault stays', count(*) = 4 and (select ciphertext from public.mail_vaults where user_id = '00000000-0000-0000-0000-0000000000a1') = 'ENC:v1:four', string_agg(name, ', ' order by name)
+  from public.api_tokens where user_id in ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000a2');
 
 select count(*) filter (where ok) as passed, count(*) as total, string_agg(case when not ok then test || ': ' || coalesce(detail, '') end, '; ') as failed from r;
 rollback;
