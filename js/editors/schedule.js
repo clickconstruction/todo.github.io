@@ -127,14 +127,23 @@ export async function timeboxMoveStart(id, original, minutes, key, conflicts, ha
   };
   input.oninput = selected;
   return new Promise(resolve => {
-    let answer = null;
-    const cancel = () => sheet.close();
+    // Settled here, not in the close event: browsers send that with the next frame, which a hidden tab
+    // never draws, and Six takes no other move until this one is settled. The close event still covers
+    // Escape; one left over from an earlier sheet can come while this one is open, and is not ours.
+    let settled = false;
+    const done = answer => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('hashchange', cancel);
+      sheet.removeEventListener('close', closed);
+      if (sheet.open) sheet.close();
+      resolve(answer);
+    };
+    const cancel = () => done(null);
+    const closed = () => { if (!sheet.open) done(null); };
     window.addEventListener('hashchange', cancel);
     $('[data-cancel]', form).onclick = cancel;
-    sheet.addEventListener('close', () => {
-      window.removeEventListener('hashchange', cancel);
-      resolve(answer);
-    }, { once: true });
+    sheet.addEventListener('close', closed);
     form.onsubmit = async e => {
       e.preventDefault();
       if (submit.disabled) return;
@@ -147,8 +156,7 @@ export async function timeboxMoveStart(id, original, minutes, key, conflicts, ha
         status.textContent = 'Couldn’t recheck your calendars. Cancel and try again.';
         return;
       }
-      answer = start;
-      sheet.close();
+      done(start);
     };
     sheet.showModal();
   });

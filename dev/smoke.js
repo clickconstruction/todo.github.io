@@ -28,6 +28,9 @@ const tap = (el) => {
   el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
   (el.isConnected ? el : document.body).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }));
 };
+// Put Six's "Move to today / tomorrow" sheet away as a person does, with its Cancel. A bare close() leaves the
+// move waiting for the close event, which comes with the next frame, and a tab that draws none never sends it.
+const cancelMove = () => { const b = $('#sheet [data-move-box] [data-cancel]'); if (b) b.click(); else if ($('#sheet').open) $('#sheet').close(); };
 
 // Reset mock data and reload it through the app's own modules (same instances the page uses).
 async function reload() {
@@ -1338,13 +1341,13 @@ async function sixTomorrow(check) {
   $('[data-slot="09:30"]').click();
   db.events.push(event(9, 45));
   chosen().requestSubmit(); await wait(100);
-  check('recheck catches a new conflict before saving', $('#sheet').open && !$('#sheet [data-slot="09:30"]') && b.scheduled_at === orig);
+  check('recheck catches a new conflict before saving', $('#sheet').open && !$('#sheet [data-slot="09:30"]') && b.scheduled_at === orig, `open ${$('#sheet').open} · slots ${$$('#sheet [data-slot]').map(x => x.dataset.slot).join()} · ${b.scheduled_at}`);
   $('[data-slot="11:00"]').click(); chosen().requestSubmit(); await until(() => dest().includes(b.id));
-  check('choosing a replacement preserves duration and list order', dest().join() === ids.slice(0, 2).join() && source().join() === ids.slice(2).join() && b.scheduled_at === at(tomorrow, 11) && b.planned_at === b.scheduled_at && b.scheduled_minutes === 45);
+  check('choosing a replacement preserves duration and list order', dest().join() === ids.slice(0, 2).join() && source().join() === ids.slice(2).join() && b.scheduled_at === at(tomorrow, 11) && b.planned_at === b.scheduled_at && b.scheduled_minutes === 45, `dest ${dest().join()} · source ${source().join()} · ${b.scheduled_at}`);
   t.events.push(event(12, 0));
   send(c.id); await until(() => $('#sheet').open);
-  check('a new server-side conflict returns to the picker without moving the card', $('#sheet').open && !!chosen() && source().includes(c.id) && c.scheduled_at === at(today, 12));
-  $('#sheet').close(); await wait(80);
+  check('a new server-side conflict returns to the picker without moving the card', $('#sheet').open && !!chosen() && source().includes(c.id) && c.scheduled_at === at(today, 12), `open ${$('#sheet').open} · source ${source().join()} · ${c.scheduled_at}`);
+  cancelMove(); await wait(80);
   const cal = { id: 'move-cal', user_id: 'u1', name: 'Work', enabled: true };
   db.calendars.push(cal);
   const ics = date => date.replace(/[-:]/g, '').replace('.000', '');
@@ -1354,8 +1357,8 @@ async function sixTomorrow(check) {
   };
   try {
     send(d.id); await until(() => $('#sheet').open);
-    check('waits for a subscribed calendar before moving', $('#sheet').open && !!chosen() && d.scheduled_at === at(today, 14) && source().includes(d.id));
-  } finally { $('#sheet').close(); delete window.__calendarFetch; await wait(60); }
+    check('waits for a subscribed calendar before moving', $('#sheet').open && !!chosen() && d.scheduled_at === at(today, 14) && source().includes(d.id), `open ${$('#sheet').open} · source ${source().join()} · ${d.scheduled_at}`);
+  } finally { cancelMove(); delete window.__calendarFetch; await wait(60); }
 }
 
 // Tomorrow → Today, including when the original start has already passed.
@@ -1382,10 +1385,10 @@ async function sixToday(check) {
     Date.now = () => Date.parse(at(today, 12, 5));
     await loadAll(); await go('#six/tomorrow');
     send(a); await until(() => dest().includes(a.id));
-    check('a free afternoon time returns to Today unchanged', !source().includes(a.id) && a.scheduled_at === at(today, 16) && a.planned_at === a.scheduled_at && a.scheduled_minutes === 45);
+    check('a free afternoon time returns to Today unchanged', !source().includes(a.id) && a.scheduled_at === at(today, 16) && a.planned_at === a.scheduled_at && a.scheduled_minutes === 45, `source ${source().join()} · dest ${dest().join()} · ${a.scheduled_at} · sheet ${$('#sheet').open} ${text('#sheet').slice(0, 80)}`);
     send(b); await until(() => $('#sheet').open);
     const slots = () => $$('#sheet [data-slot]').map(x => x.dataset.slot);
-    check('a morning time in the past prompts for future times today', has('#sheet', 'Move to today', 'already passed') && slots().length && slots().every(v => v > '12:05'));
+    check('a morning time in the past prompts for future times today', has('#sheet', 'Move to today', 'already passed') && slots().length && slots().every(v => v > '12:05'), `${slots().join()} · ${text('#sheet').slice(0, 100)}`);
     const choose = value => { const input = $('#sheet [name=time]'); input.value = value; input.dispatchEvent(new Event('input')); };
     choose('09:30');
     check('a past custom start is unavailable', $('#sheet [data-go]').disabled);
@@ -1394,7 +1397,7 @@ async function sixToday(check) {
     $('#sheet [data-cancel]').click(); await wait(80);
     check('cancel keeps the timebox and its place tomorrow', b.scheduled_at === at(tomorrow, 9) && source().join() === [b.id, c.id, d.id].join() && dest().join() === a.id);
     send(c); await until(() => $('#sheet').open);
-    check('a partial overlap offers times on both sides', has('#sheet', 'busy today') && slots().includes('13:45') && slots().includes('15:00'));
+    check('a partial overlap offers times on both sides', has('#sheet', 'busy today') && slots().includes('13:45') && slots().includes('15:00'), `${slots().join()} · ${text('#sheet').slice(0, 100)}`);
     $('#sheet [data-slot="15:00"]').click(); $('#sheet [data-go]').click(); await until(() => dest().includes(c.id));
     check('replacement keeps duration and appends to Today', c.scheduled_at === at(today, 15) && c.scheduled_minutes === 45 && dest().join() === [a.id,c.id].join());
     Date.now = () => Date.parse(at(today, 19, 10));
@@ -1403,7 +1406,7 @@ async function sixToday(check) {
     choose('19:30'); Date.now = () => Date.parse(at(today, 19, 31));
     $('#sheet [data-go]').click(); await wait(80);
     check('a start that passes during selection is rechecked', $('#sheet').open && $('#sheet [data-go]').disabled && source().includes(d.id));
-  } finally { Date.now = realNow; $('#sheet').close(); await wait(60); }
+  } finally { Date.now = realNow; cancelMove(); await wait(60); }
 }
 
 // Fit in uses the scheduler without navigating away or changing the Six order.
@@ -6625,7 +6628,20 @@ async function titleWrap(check) {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   clearSelection();
 
-  // The editor, as wide as a phone and then as wide as it likes.
+  // The editor, as wide as a phone and then as wide as it likes. A new width reaches the field through a
+  // ResizeObserver, which the browser tells with a frame, and a hidden Browser pane draws none while a run
+  // goes on unwatched. So the suite keeps the observers made from here on and, when the field's has not been
+  // told in time, tells it itself: the check is then of what the field does with the news, the app's part.
+  const RO = window.ResizeObserver; const made = [];
+  if (RO) window.ResizeObserver = class extends RO {
+    constructor(cb) { super(cb); made.push({ ro: this, cb, els: [] }); }
+    observe(el, ...rest) { made.find((m) => m.ro === this).els.push(el); return super.observe(el, ...rest); }
+  };
+  const resized = async (el, fn) => {
+    if (await until(fn, 1500)) return;
+    made.filter((m) => m.els.includes(el)).forEach((m) => m.cb([], m.ro));
+    await until(fn, 500);
+  };
   window.__forceWide = false; window.__forceSheet = true;
   const sheet = $('#sheet');
   sheet.style.maxWidth = '375px';
@@ -6634,10 +6650,11 @@ async function titleWrap(check) {
   await until(() => sheet.open && ed() && ed().offsetHeight > 0);
   check('the editor’s title wraps too', ed().tagName === 'TEXTAREA' && ed().offsetHeight > one + 15 && whole(ed()) && $('#sheet [data-title-expand]').hidden, ed().offsetHeight);
   sheet.style.maxWidth = '';
-  await until(() => ed().offsetHeight < one + 15, 1500);
+  await resized(ed(), () => ed().offsetHeight < one + 15);
   check('with more room the field wraps again to fit', ed().offsetHeight < one + 15 && whole(ed()), ed().offsetHeight);
   sheet.style.maxWidth = '375px';
-  await until(() => ed().offsetHeight > one + 15, 1500);
+  await resized(ed(), () => ed().offsetHeight > one + 15);
+  if (RO) window.ResizeObserver = RO;
   type(ed(), VERY);
   $('#sheet [data-title-expand]').click();
   check('Expand opens over the editor', sheet.open && $('#sheet2').open && big().value === VERY);
