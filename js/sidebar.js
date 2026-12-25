@@ -11,11 +11,15 @@ import { gaugeHtml, hasBuckets } from './buckets.js';
 export const GROUPS = [
   ['do', 'Do', [['six', '6️⃣', 'Six'], ['forecast', '📅', 'Forecast'], ['now', '▶️', 'What now?'], ['matrix', '🔲', 'Matrix'], ['flagged', '🚩', 'Flagged'], ['nearby', '📍', 'Nearby']]],
   ['organize', 'Organize', [['projects', '🗂️', 'Projects'], ['tree', '🌳', 'Tech Tree'], ['shelf', '🧪', 'Shelf'], ['tags', '🏷️', 'Tags'], ['perspectives', '🔭', 'Perspectives'], ['checklists', '☑️', 'Checklists']]],
-  ['lists', 'Lists', [['added', '🕓', 'Last added'], ['waiting', '⏳', 'Waiting For'], ['someday', '💭', 'Someday/Maybe'], ['tickler', '📆', 'Tickler'], ['events', '🗓️', 'Events'], ['reference', '🗄️', 'Reference'], ['reading', '📚', 'Reading & watching'], ['slipbox', '🗃️', 'Slipbox']]],
+  ['lists', 'Lists', [['waiting', '⏳', 'Waiting For'], ['someday', '💭', 'Someday/Maybe'], ['tickler', '📆', 'Tickler'], ['events', '🗓️', 'Events'], ['reference', '🗄️', 'Reference'], ['reading', '📚', 'Reading & watching'], ['slipbox', '🗃️', 'Slipbox']]],
   ['reflect', 'Reflect', [['full', '🃏', 'Full Review'], ['daily', '☀️', 'Daily review'], ['weekly', '🧭', 'Weekly Review'], ['horizons', '🏔️', 'Horizons']]],
 ];
 // Not in a group, so not ordered with one (a saved order for Do that still names it is simply passed over).
 const TODAY = [['buckets', '🪣', 'Day buckets'], ['timeboxing', '⏱️', 'Timeboxing']];
+// Last added sits right under the Inbox, in no group either: it answers the Inbox's own question (what came in,
+// and where did it go), so it is found beside it. Customize can hide it but not move it; a saved order for
+// Lists that still names it is passed over. On a phone it stays with Lists in the More sheet.
+const UNDER_INBOX = [['added', '🕓', 'Last added']];
 // The phone tab bar and the places everything starts from can't be hidden.
 const FIXED = new Set(['forecast', 'projects']);
 const KEY = 'todo.nav.collapsed';
@@ -52,6 +56,7 @@ export function applySidebar() {
   if (!nav) return;
   const { hidden } = prefs();
   const shut = collapsed();
+  for (const [id] of UNDER_INBOX) { const a = nav.querySelector(`[data-nav="${id}"]`); if (a) a.classList.toggle('nav-hidden', hidden.includes(id)); }
   const today = nav.querySelector('.nav-today');
   if (today) {
     const folded = shut.has('today');
@@ -100,6 +105,10 @@ function customizeHtml() {
   const persp = (db.perspectives || []).filter((p) => !p.archived_at);
   return `<form method="dialog" class="nav-custom"><h2>Customize sidebar</h2>
     <p class="hint">Hide what you don’t use; ▲▼ orders a group. Hidden views stay in Search and the phone’s More sheet.</p>
+    <h3 class="po-group">Inbox <span class="hint">(right under it)</span></h3><ul class="nav-custom-list">
+      ${UNDER_INBOX.map(([id, icon, name]) => `<li class="${hidden.includes(id) ? 'off' : ''}">
+      <span>${icon} ${esc(name)}</span>
+      <span class="st-btns"><button type="button" class="btn small" data-nav-toggle="${id}">${hidden.includes(id) ? 'Show' : 'Hide'}</button></span></li>`).join('')}</ul>
     <h3 class="po-group">Today <span class="hint">(above the groups)</span></h3><ul class="nav-custom-list">
       ${TODAY.map(([id, icon, name]) => `<li class="${hidden.includes(id) ? 'off' : ''}">
       <span>${icon} ${esc(name)}</span>
@@ -155,7 +164,7 @@ export function moreSheetHtml({ badges = {}, perspectives = [], focusLine = '' }
   const onBar = new Set(['forecast', 'flagged', 'projects']);
   return `<form method="dialog" class="more-sheet">${focusLine}
     ${GROUPS.map(([g, label, items]) => {
-      const rows = [...(g === 'do' ? TODAY : []), ...ordered(g, items)].filter(([k]) => !onBar.has(k)).map(([k, icon, name]) => `<a href="#${k === 'tree' ? 'horizons/tree' : k}" data-more-link><span>${icon}</span><i class="ml">${esc(name)}</i>${badges[k] || ''}</a>`);
+      const rows = [...(g === 'do' ? TODAY : []), ...(g === 'lists' ? UNDER_INBOX : []), ...ordered(g, items)].filter(([k]) => !onBar.has(k)).map(([k, icon, name]) => `<a href="#${k === 'tree' ? 'horizons/tree' : k}" data-more-link><span>${icon}</span><i class="ml">${esc(name)}</i>${badges[k] || ''}</a>`);
       const extra = g === 'do' ? perspectives.map(([href, icon, lbl]) => `<a href="${href}" data-more-link><span>${icon}</span><i class="ml">${lbl}</i></a>`) : [];
       const tail = g === 'reflect' ? ['<a href="#sweep" data-more-link><span>🧹</span>Mind sweep</a>'] : [];
       const all = [...rows, ...extra, ...tail];

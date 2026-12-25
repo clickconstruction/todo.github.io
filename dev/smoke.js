@@ -291,7 +291,7 @@ async function dayBuckets(check) {
   const shown = (el) => !!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0;
   const doHead = () => $('[data-nav-group="do"]');
   localStorage.removeItem('todo.nav.collapsed'); (await import('/js/sidebar.js')).applySidebar();
-  check('no buckets yet: Today has a plain bucket link and Timeboxing, without a fold arrow', !!gauge() && !gauge().classList.contains('nav-gauge') && has('a[data-nav="buckets"]', 'day buckets') && gauge().parentElement === todayBox() && !gauge().closest('.nav-group') && todayBox().previousElementSibling.dataset.nav === 'inbox' && todayBox().nextElementSibling.dataset.group === 'do' && shown(gauge()) && shown($('.nav-today-head')) && shown($('[data-nav="timeboxing"]')) && !shown(foldBtn()), `${todayBox() && todayBox().className}`);
+  check('no buckets yet: Today has a plain bucket link and Timeboxing, without a fold arrow', !!gauge() && !gauge().classList.contains('nav-gauge') && has('a[data-nav="buckets"]', 'day buckets') && gauge().parentElement === todayBox() && !gauge().closest('.nav-group') && todayBox().previousElementSibling.dataset.nav === 'added' && todayBox().previousElementSibling.previousElementSibling.dataset.nav === 'inbox' && todayBox().nextElementSibling.dataset.group === 'do' && shown(gauge()) && shown($('.nav-today-head')) && shown($('[data-nav="timeboxing"]')) && !shown(foldBtn()), `${todayBox() && todayBox().className}`);
   await go('#buckets');
   check('no buckets yet: the page offers to set up four', !!$('[data-bk="setup"]') && has('#view', 'each pouring into the next'));
   $('[data-bk="setup"]').click(); await until(() => !!bk(t.day_buckets[0] && t.day_buckets[0].id));
@@ -591,6 +591,8 @@ async function lastAdded(check) {
   t.tasks.push({ ...base, id: 'laC', title: 'A repeat the app made', in_inbox: false, source: 'repeat', created_at: ago(0, 8) });
   t.tasks.push({ ...base, id: 'laD', title: 'Done the day it came', in_inbox: false, completed_at: ago(3, 12), created_at: ago(3, 11) }); // closed before the session: from the server
   t.tasks.push({ ...base, id: 'laE', title: 'Captured three weeks ago', created_at: ago(20, 10) });
+  t.tasks.push({ ...base, id: 'laH', title: 'In the Inbox since the spring', created_at: ago(200, 10) });
+  t.tasks.push({ ...base, id: 'laT', title: 'Tickled until next month', tickler: true, defer_at: ago(-30, 9), created_at: ago(2, 9) }); // put away until its day: filed, not waiting
   t.projects.push({ ...t.projects[0], id: 'laP', name: 'A project made today', status: 'active', created_at: ago(0, 7) });
   t.tasks.push({ ...base, id: 'laG', title: 'An action made with the project', in_inbox: false, project_id: 'laP', created_at: ago(0, 7) });
   const { loadAll } = await import('/js/data.js'); await loadAll();
@@ -602,7 +604,8 @@ async function lastAdded(check) {
   check('a step made with its card rides on the card, whose row counts it', !$('#view [data-task="laF"]') && has('#view [data-task="laB"]', '0 of 1 done'));
   check('an action made with its project rides on the project line', !$('#view [data-task="laG"]') && has('#view .added-project[href="#project/laP"]', 'new project, with 1 action'));
   check('a card done before the session comes from the server, struck through', !!$('#view li.row[data-task="laD"]') && $('#view li.row[data-task="laD"]').classList.contains('completed'));
-  check('the count line says how many wait in the Inbox, with a link to clarify them', has('#view .view-sub', 'still in the inbox', '1 done') && !!$('#view .view-sub a[href="#clarify"]'), text('#view .view-sub'));
+  check('the count line says where it all is now: still in the Inbox, filed, done', has('#view .view-sub', '6 actions and 1 project added in the last 7 days', '1 still in the inbox', '4 filed', '1 done') && !has('#view .view-sub', 'dropped') && !$('#view .view-sub .added-part.on'), text('#view .view-sub'));
+  check('a tickled card is put away, so it counts as filed and wears no Inbox chip', !!$('#view [data-task="laT"]') && !has('#view [data-task="laT"] .row-meta', 'inbox'));
   check('repeats stay out unless asked for: the tally offers them', !has('#view', 'a repeat the app made') && has('#view .added-tally', 'repeats · 1', 'email · 1', 'claude · 1'), text('#view .added-tally'));
   await go('#added/7/repeat'); await wait(60);
   check('…and the Repeats chip shows only them', has('#view', 'a repeat the app made') && !$('#view [data-task="laA"]') && has('#view .view-sub', 'as repeats'));
@@ -613,7 +616,32 @@ async function lastAdded(check) {
   check('a row from the server opens like any other', $('#sheet').open && ($('#sheet [name=title]') || {}).value === 'Done the day it came');
   if ($('#sheet').open) $('#sheet').close();
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); // focus stays in the closed editor's title until the next frame (none while the Browser pane is hidden), and the next suite's keys read as typing
-  check('the sidebar lists it under Lists with a quiet count of what came in today', !!$('.nav-group[data-group="lists"] [data-nav="added"]') && $('#badge-added').textContent === '2 today', $('#badge-added').textContent);
+  // Each part of the count line is a press that keeps only those rows; pressed again, everything is back.
+  $('#view [data-added-where="inbox"]').click(); await until(() => location.hash === '#added/7/inbox' && $('#view .added-part.on'));
+  check('pressing “still in the Inbox” keeps only what waits there, and the count line still adds up', $$('#view li.row').map((r) => r.dataset.task).join() === 'laA' && has('#view .section-title', 'today · 1') && has('#view .view-sub', '6 actions', '4 filed', '1 done') && $('#view .added-part.on').dataset.addedWhere === 'inbox' && $('#view .added-part.on').getAttribute('aria-current') === 'true', text('#view .view-sub'));
+  check('…with Process Inbox beside it, and the ranges and the ways in keep the place', !!$('#view .view-sub a[href="#clarify"]') && $('#view .seg a.on').getAttribute('href') === '#added/7/inbox' && $$('#view .added-tally a').every((a) => a.getAttribute('href').endsWith('/inbox')), $$('#view .added-tally a').map((a) => a.getAttribute('href')).join());
+  $('#view .added-part.on').click(); await until(() => location.hash === '#added/7' && !$('#view .added-part.on'));
+  check('pressed again, everything is back', !!$('#view [data-task="laB"]') && !!$('#view .added-project'));
+  await go('#added/7/filed'); await wait(60);
+  check('filed: an action made with its project has a row of its own, since no project line is drawn', !!$('#view [data-task="laG"]') && !$('#view .added-project') && !$('#view [data-task="laA"]') && !$('#view [data-task="laF"]') && has('#view [data-task="laB"]', '0 of 1 done'));
+  await go('#added/7/email/inbox'); await wait(60);
+  check('a way in and a place together', $$('#view li.row').map((r) => r.dataset.task).join() === 'laA' && has('#view .view-sub', 'by email') && $('#view .added-tally a.on').getAttribute('href') === '#added/7/email/inbox');
+  await go('#added/7/dropped'); await wait(60);
+  check('a place with nothing in it says so and offers to look further back', has('#view .empty', 'nothing added in the last 7 days was dropped') && $('#view .empty a').getAttribute('href') === '#added/30/dropped', text('#view .empty'));
+  // All: everything still open, however long ago it came in. Nothing is read from the server for it.
+  await go('#added/all'); await wait(60);
+  check('All reaches a card from long ago, and leaves closed ones to Done', !!$('#view [data-task="laH"]') && !$('#view [data-task="laD"]') && $('#view .seg a.on').textContent.trim() === 'All' && has('#view .view-sub', 'open actions', 'since you began') && !has('#view .view-sub', 'done'), text('#view .view-sub'));
+  check('…its day heading says the year when it is not this one', (() => { const d = new Date(ago(200, 10)); const h = $$('#view .section-title').pop().textContent; return d.getFullYear() === new Date().getFullYear() ? !/\b20\d\d\b/.test(h) : h.includes(String(d.getFullYear())); })(), $$('#view .section-title').pop().textContent);
+  await go('#inbox'); await wait(60);
+  check('the Inbox has a door to the same cards by the day they came in', !!$('#view .view-sub a[href="#added/all/inbox"]') && has('#view .view-sub a[href="#added/all/inbox"]', 'by date added'));
+  $('#view .view-sub a[href="#added/all/inbox"]').click(); await until(() => location.hash === '#added/all/inbox' && $('#view .added-part.on'));
+  check('…which lists exactly what the Inbox counts, oldest at the bottom', $$('#view li.row').length === Number($('#badge-inbox').textContent) && $$('#view li.row').pop().dataset.task === 'laH' && !$('#view [data-task="laT"]'), `${$$('#view li.row').length} rows, badge ${$('#badge-inbox').textContent}`);
+  await go('#added'); await wait(60);
+  check('the sidebar lists it right under the Inbox, set in, with a quiet count of what came in today', $('[data-nav="added"]').previousElementSibling === $('[data-nav="inbox"]') && $('[data-nav="added"]').classList.contains('nav-sub') && !$('.nav-group [data-nav="added"]') && $('[data-nav="added"]').classList.contains('active') && $('#badge-added').textContent === '2 today', $('#badge-added').textContent);
+  const side = await import('/js/sidebar.js');
+  app.settings = { ...app.settings, sidebar: { hidden: ['added'], order: { lists: ['added', 'tickler', 'waiting'] } } }; side.applySidebar();
+  check('Customize can hide it, and an order saved when it was in Lists still works', $('[data-nav="added"]').classList.contains('nav-hidden') && $$('.nav-group[data-group="lists"] [data-nav]').map((a) => a.dataset.nav).slice(0, 2).join() === 'tickler,waiting');
+  app.settings = { ...app.settings, sidebar: {} }; side.applySidebar();
 }
 
 // Steps type (parallel / in order / single actions + complete with last step) and "Waits for" links.
@@ -2995,7 +3023,8 @@ async function sidebar(check) {
   $('#sheet [data-nav-move="flagged"][data-dir="-1"]').click(); await until(() => T().user_settings[0].sidebar.order.do[2] === 'flagged');
   const o2 = $$('.nav-group[data-group="do"] [data-nav]').map((a) => a.dataset.nav);
   check('▲ moves Flagged above What now? (Six and Forecast stay first)', o2.indexOf('flagged') < o2.indexOf('now') && o2.slice(0, 2).join() === 'six,forecast' && T().user_settings[0].sidebar.order.do[2] === 'flagged', o2.join());
-  check('Customize: Day buckets is listed on its own above the groups, to hide or show but not to move', !!$('#sheet [data-nav-toggle="buckets"]') && !$('#sheet [data-nav-move="buckets"]') && /^today/i.test($('#sheet .po-group').textContent.trim()) && $('#sheet [data-nav-toggle="buckets"]').closest('ul') === $('#sheet .nav-custom-list'), $('#sheet .po-group').textContent);
+  check('Customize: Day buckets is listed on its own above the groups, to hide or show but not to move', !!$('#sheet [data-nav-toggle="buckets"]') && !$('#sheet [data-nav-move="buckets"]') && /^today/i.test($('#sheet [data-nav-toggle="buckets"]').closest('ul').previousElementSibling.textContent.trim()) && $('#sheet [data-nav-toggle="buckets"]').closest('ul') === $$('#sheet .nav-custom-list')[1], $('#sheet .po-group').textContent);
+  check('Customize: Last added is listed on its own under Inbox, to hide or show but not to move', !!$('#sheet [data-nav-toggle="added"]') && !$('#sheet [data-nav-move="added"]') && /^inbox/i.test($('#sheet .po-group').textContent.trim()) && $('#sheet [data-nav-toggle="added"]').closest('ul') === $('#sheet .nav-custom-list'), $('#sheet .po-group').textContent);
   const pin = $('#sheet [data-nav-pin="psB"]'); pin.checked = true; pin.dispatchEvent(new Event('change', { bubbles: true }));
   await until(() => T().perspectives.find((x) => x.id === 'psB').pinned);
   check('pin a perspective: it joins Do', has('.nav-group[data-group="do"]', 'errands run'));
@@ -3003,6 +3032,7 @@ async function sidebar(check) {
   $('#sheet').close();
   $('#more-tab').click(); await wait(100);
   check('More sheet: same groups, hidden views still there', has('#sheet', 'do', 'organize', 'lists', 'reflect', 'nearby', 'mind sweep', 'errands run', 'settings') && !$('#sheet a[href="#forecast"]'), text('#sheet').slice(0, 200));
+  check('More sheet: Last added is with Lists on a phone', $$('#sheet .more-links').some((n) => n.previousElementSibling && /^lists$/i.test(n.previousElementSibling.textContent.trim()) && !!n.querySelector('a[href="#added"]')));
   check('More sheet: Day buckets is still listed, first under Do', $$('#sheet .more-links')[0].firstElementChild.getAttribute('href') === '#buckets' && has('#sheet', 'day buckets'), $$('#sheet .more-links')[0].firstElementChild.outerHTML.slice(0, 120));
   $('#sheet').close();
   // An order saved when Day buckets was a row of Do names it still: it is passed over, and nothing breaks.

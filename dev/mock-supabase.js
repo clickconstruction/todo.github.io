@@ -98,6 +98,31 @@
   function restore() {
     try { const kept = JSON.parse(stored(STORE) || 'null'); if (!kept || !kept.tables || !kept.tables.trees || !kept.tables.day_buckets || !kept.tables.shelf_items) return false; n = kept.n || 0; tables = kept.tables; Object.keys(seed()).forEach((k) => { if (!tables[k]) tables[k] = []; }); window.__mock.tables = tables; return true; } catch { return false; }
   }
+  // What came in over the last weeks, on top of the plain seed: cards by email, the Shortcut and Claude, some
+  // still in the Inbox (one from months ago), some filed, done and dropped, so Last added has days to show and
+  // its count line has every part. The suites start from the plain seed and add what they need.
+  function demoAdded() {
+    const mins = (m) => { const d = new Date(); const s = new Date(d); s.setHours(0, 0, 0, 0); return new Date(Math.max(s.getTime(), d.getTime() - m * 60000)).toISOString(); }; // today, never before midnight
+    const on = (iso) => ({ created_at: iso, updated_at: iso });
+    const T = (o) => ({ ...DEFAULTS.tasks(), user_id: uid, in_inbox: false, sort: 0, ...o });
+    tables.tasks.push(
+      T({ id: 'da1', title: 'Call the county about the culvert permit', in_inbox: true, source: 'capture', ...on(mins(12)) }),
+      T({ id: 'da2', title: 'Quote for the Hendricks water heater', in_inbox: true, source: 'email', notes: 'Emailed by jodi@clickplumbing.example', ...on(mins(95)) }),
+      T({ id: 'da3', title: 'Order 3/4" fittings for the van', project_id: 'p1', source: 'mcp', ...on(mins(180)) }),
+      T({ id: 'da4', title: 'Pick up the trailer plates', project_id: 'p4', completed_at: mins(30), ...on(mins(240)) }),
+      T({ id: 'da5', title: 'Ask the HOA about the gravel pad', in_inbox: true, ...on(at(-1, 17)) }),
+      T({ id: 'da6', title: 'Scan the will and send it to the attorney', project_id: 'p2', source: 'mcp', ...on(at(-1, 11)) }),
+      T({ id: 'da7', title: 'Renew the truck registration', project_id: 'p4', completed_at: at(-1, 15), ...on(at(-1, 9)) }),
+      T({ id: 'da8', title: 'Idea: a podcast about pipe', dropped_at: at(-2, 9), source: 'capture', ...on(at(-3, 22)) }),
+      T({ id: 'da9', title: 'Price a second van', project_id: 'p1', source: 'email', ...on(at(-3, 14)) }),
+      T({ id: 'da10', title: 'Thank-you note to the Garcias', in_inbox: true, source: 'share', ...on(at(-5, 13)) }),
+      T({ id: 'da11', title: 'Compare trailer insurance quotes', project_id: 'p3', ...on(at(-9, 10)) }),
+      T({ id: 'da12', title: 'Book the septic inspection', project_id: 'p4', completed_at: at(-8, 16), source: 'email', ...on(at(-12, 8)) }),
+      T({ id: 'da13', title: 'Look into a backflow certification', in_inbox: true, ...on(at(-24, 19)) }),
+      T({ id: 'da14', title: 'Find the receipt for the pressure washer', in_inbox: true, source: 'capture', ...on(at(-47, 12)) }),
+      T({ id: 'da15', title: 'Old idea: rent out the storage unit', in_inbox: true, ...on(at(-131, 20)) }),
+    );
+  }
   // Two believable trees with stages, on top of the plain seed: a driveway trailer (cards that wait on cards, a
   // card that needs a milestone, a project on hold behind a card) and a business tree with a cleared first
   // stage and a link Claude proposed. The suites start from the plain seed and add what they need.
@@ -885,10 +910,11 @@
     demoTrees: () => { demoTrees(); }, // the trees fixture, on top of whatever the tables hold
     demoShelf: () => { demoShelf(); }, // the shelf fixture, on top of whatever the tables hold
     demoDay: () => { demoDay(); }, // the day-buckets fixture, on top of whatever the tables hold (a suite calls it after reset)
+    demoAdded: () => { demoAdded(); }, // cards that came in over the last weeks and months, on top of whatever the tables hold
     get shiftDays() { return shiftMs / 86400000; },
     jump(days) { if (saveT) clearTimeout(saveT); saveNow(); try { const to = shiftDays + days; if (to) localStorage.setItem(SHIFT, String(to)); else localStorage.removeItem(SHIFT); } catch { /* ignore */ } location.reload(); },
     startOver() { keeping = false; try { localStorage.removeItem(STORE); localStorage.removeItem(SHIFT); } catch { /* ignore */ } location.reload(); } };
-  if (!restore()) { reset(); demoTrees(); demoDay(); demoShelf(); }
+  if (!restore()) { reset(); demoTrees(); demoDay(); demoShelf(); demoAdded(); }
   keeping = true; saveNow();
   window.supabase = {
     createClient: () => ({

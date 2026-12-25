@@ -1456,6 +1456,9 @@ a.btn { display: inline-block; text-decoration: none; } /* inline, an anchor's p
   .nav-customize { display: block !important; background: none; border: none; color: var(--muted); font: inherit; font-size: 12px; text-align: left; padding: 4px 10px; cursor: pointer; }
   .nav-customize:hover { color: var(--accent); }
   .tabs a.nav-persp { padding: 5px 10px 5px 18px; font-size: 13px; }
+  /* Last added, right under the Inbox: set in like something of the Inbox's, and quieter than a view of its own. */
+  .tabs a.nav-sub { padding: 4px 10px 4px 22px; font-size: 13px; }
+  .tabs a.nav-sub .tab-icon { font-size: 13px; width: 16px; }
   .badge.quiet { background: none; color: var(--muted); font-weight: 500; }
   .badge.review:not(:empty) { min-width: 8px; }
 }
@@ -2285,6 +2288,11 @@ body:has([data-tree-map]) :is(.fab, .search-fab) { display: none; }
 .meta-added, .meta-how { white-space: nowrap; }
 .chip.inbox { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .added-tally { margin: -6px 0 10px; }
+/* The count line's parts are presses that keep only those rows; the pressed one is a pill. */
+.added-sub { line-height: 1.9; }
+.added-sub .added-part { text-decoration: none; border-radius: 999px; white-space: nowrap; }
+.added-sub .added-part:hover { text-decoration: underline; }
+.added-sub .added-part.on { padding: 2px 9px; background: var(--accent-soft); font-weight: 600; }
 .tally .chip.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .added-project .group-sub { white-space: normal; }
 .added-cap { margin: 12px 0; }

@@ -25,6 +25,7 @@ registerCreator('tag', async (label) => { const g = await ensureTag(label); retu
 registerCreator('people-group', async (name) => { const g = await savePeopleGroup(null, { name: String(name).trim().slice(0, 60) }); return g ? { value: g.id, label: g.name } : null; });
 import { openNewProject, openNewTemplate, openSaveAsTemplate } from './views/templates.js';
 import { foldAction } from './views/projects.js';
+import { showMoreAdded } from './views/added.js';
 import { openFocusPicker, unfocus, focusOn } from './editors/focus.js';
 import { handleKey, H } from './shortcuts.js';
 import { registerCreator } from './select-search.js';
@@ -195,6 +196,7 @@ const CLICKS = [
   }],
   ['[data-fold], [data-fold-all]', (el, e) => { e.stopPropagation(); foldAction(el); }], // a project folder's chevron, and Fold all
   ['[data-toggle-group]', (el, e) => { e.stopPropagation(); toggleCollapsed(el.dataset.toggleGroup); render(); }],
+  ['[data-added-more]', () => { showMoreAdded(); render(); }], // Last added: another screenful of a long list
   ['[data-hash-file]', (el, e) => { e.stopPropagation(); if (el.disabled) return; el.disabled = true; const t = byId(db.tasks, el.dataset.hashFile); if (t) fileByHash(t); }], // the #name offer on an Inbox row
   ['[data-add-sub]', (el, e) => { e.stopPropagation(); const parent = byId(db.tasks, el.dataset.addSub); if (parent) openBreakdown(parent); }],
   ['[data-indent]', (el, e) => { e.stopPropagation(); const t = byId(db.tasks, el.dataset.indent); if (t) indentTask(t); }],
